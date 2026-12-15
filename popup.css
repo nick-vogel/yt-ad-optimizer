@@ -93,7 +93,8 @@ button:disabled {
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+a:focus-visible {
   outline: 2px solid var(--teal);
   outline-offset: 1px;
 }
@@ -589,6 +590,42 @@ footer button {
 
 footer .row {
   margin: 0 -6px;
+}
+
+.footer-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.support-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 7px;
+  border-radius: 18px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.support-link:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.support-link svg {
+  width: 13px;
+  height: 13px;
+}
+
+.offline-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 2px;
 }
 
 #revert {

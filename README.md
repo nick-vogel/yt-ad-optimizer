@@ -54,6 +54,10 @@ You can also click the Mid-Roll Manager toolbar icon at any time to check status
 
 No data is collected or transmitted. See [PRIVACY.md](PRIVACY.md) for details.
 
+## Support
+
+Mid-Roll Manager is free and open source. If it saves you time, you can optionally [support development here](https://buy.stripe.com/5kQfZgdxR9zydudgYH93y00).
+
 ## Running Tests (Developers)
 
 Requires Node.js (no `npm install` or build step needed):
