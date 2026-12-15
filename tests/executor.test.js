@@ -177,23 +177,4 @@ describe('executor', () => {
     assert.match(pausedReason, /hidden/i);
     assert.equal(res.confirmed, 1);
   });
-
-  it('heals by inserting replacement FIRST and preserves original if replacement fails', async () => {
-    // 1. Happy path: inserts replacement at 63000, then deletes flagged 60000
-    const studioOk = createFakeStudio([{ timeMs: 60000, type: 'manual', quality: 'warning' }]);
-    const execOk = Executor.createExecutor(studioOk.deps);
-    const healOk = await execOk.runHealMoves([{ fromMs: 60000, toMs: 63000 }], { pacingMs: 50 });
-    assert.equal(healOk.ok, true);
-    assert.equal(healOk.confirmed, 1);
-    assert.deepEqual(studioOk.getSlots().map(s => s.timeMs), [63000]);
-
-    // 2. Failure path: replacement insert fails to confirm -> original 60000 is NEVER deleted!
-    const studioFail = createFakeStudio([{ timeMs: 60000, type: 'manual', quality: 'warning' }]);
-    studioFail.setFailNextInsertConfirm(true);
-    const execFail = Executor.createExecutor(studioFail.deps);
-    const healFail = await execFail.runHealMoves([{ fromMs: 60000, toMs: 63000 }], { pacingMs: 50, confirmTimeoutMs: 120 });
-    assert.equal(healFail.confirmed, 0);
-    assert.equal(studioFail.getDeleteClicks(), 0);
-    assert.deepEqual(studioFail.getSlots().map(s => s.timeMs), [60000]);
-  });
 });

@@ -21,7 +21,6 @@
   var intervalApplyBtn = document.getElementById('interval-apply-btn');
   var endpointsBtn = document.getElementById('endpoints-btn');
   var cleanupApplyBtn = document.getElementById('cleanup-apply-btn');
-  var healApplyBtn = document.getElementById('heal-apply-btn');
   var queueCard = document.getElementById('queue-card');
   var queueTitle = document.getElementById('queue-title');
   var queueSub = document.getElementById('queue-sub');
@@ -239,14 +238,6 @@
   function buildConfig(strategyOverride) {
     readControlsIntoSettings();
     var strategy = strategyOverride || settings.strategy || 'quiet';
-    if (strategy === 'heal') {
-      return {
-        strategy: 'heal',
-        minGapSec: settings.cleanupMinGapSec || 30,
-        minSilenceMs: settings.quietMinSilenceMs || 500,
-        pacingMs: settings.pacingMs,
-      };
-    }
     if (strategy === 'cleanup') {
       return {
         strategy: 'cleanup',
@@ -369,7 +360,6 @@
     intervalApplyBtn.disabled = !isReady || busy;
     endpointsBtn.disabled = !isReady || busy;
     cleanupApplyBtn.disabled = !isReady || busy;
-    if (healApplyBtn) healApplyBtn.disabled = !isReady || busy;
 
     revertBtn.style.display = (!busy && runState.canRevert) ? 'block' : 'none';
     revertBtn.disabled = !isReady || busy;
@@ -498,7 +488,6 @@
         'lib/slot-model.js',
         'lib/audio-analysis.js',
         'lib/planner.js',
-        'lib/healer.js',
         'lib/executor.js',
         'lib/overlay-math.js',
         'lib/timeline-overlay.js',
@@ -570,7 +559,6 @@
   intervalApplyBtn.addEventListener('click', function () { startApply('interval'); });
   endpointsBtn.addEventListener('click', function () { startApply('endpoints'); });
   cleanupApplyBtn.addEventListener('click', function () { startApply('cleanup'); });
-  if (healApplyBtn) healApplyBtn.addEventListener('click', function () { startApply('heal'); });
 
   if (queueNextBtn) {
     queueNextBtn.addEventListener('click', function () {

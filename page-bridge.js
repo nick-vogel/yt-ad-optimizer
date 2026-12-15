@@ -151,14 +151,55 @@
       queryInEditor(root, 'ytve-playhead#playhead') ||
       queryInEditor(root, 'ytve-playhead');
 
-    // Only read an explicit zoom slider (avoid matching the video player's volume/scrubber slider).
+    // Detect Studio zoom accurately even at t = 0 before scrolling:
+    // 1. Studio's zoom-out (-) button is disabled at 1x zoom and enables the instant you zoom in.
+    // 2. Check the slider sitting right next to zoom-out/zoom-in controls.
+    // 3. Check if any track container inside ytve-timeline became horizontally scrollable.
     var isZoomed = null;
-    var zoomSlider = queryInEditor(root, 'ytve-zoom-slider tp-yt-paper-slider, ytve-zoom-slider paper-slider, [id*="zoom"] tp-yt-paper-slider, [aria-label*="zoom" i]');
-    if (zoomSlider && zoomSlider.min !== undefined && zoomSlider.min !== null && zoomSlider.min !== '') {
-      var zVal = Number(zoomSlider.value);
-      var zMin = Number(zoomSlider.min);
-      if (Number.isFinite(zVal) && Number.isFinite(zMin)) {
-        isZoomed = zVal > zMin;
+    var zoomOutBtn = queryInEditor(
+      root,
+      '[id*="zoom-out" i], [test-id*="zoom-out" i], [aria-label*="zoom out" i], ytcp-icon-button[icon*="zoom_out"]'
+    );
+    if (zoomOutBtn) {
+      var zoomOutDisabled = zoomOutBtn.disabled === true ||
+        zoomOutBtn.hasAttribute('disabled') ||
+        zoomOutBtn.getAttribute('aria-disabled') === 'true';
+      isZoomed = !zoomOutDisabled;
+
+      // Double-check the slider directly adjacent to the zoom-out button if present.
+      if (!isZoomed && zoomOutBtn.parentElement) {
+        var adjSlider = zoomOutBtn.parentElement.querySelector('tp-yt-paper-slider, paper-slider, input[type="range"]');
+        if (adjSlider && adjSlider.min !== undefined && adjSlider.min !== null && adjSlider.min !== '') {
+          var av = Number(adjSlider.value);
+          var am = Number(adjSlider.min);
+          if (Number.isFinite(av) && Number.isFinite(am) && av > am) isZoomed = true;
+        }
+      }
+    } else {
+      var zoomSlider = queryInEditor(root, 'ytve-zoom-slider tp-yt-paper-slider, ytve-zoom-slider paper-slider, [id*="zoom"] tp-yt-paper-slider, [aria-label*="zoom" i]');
+      if (zoomSlider && zoomSlider.min !== undefined && zoomSlider.min !== null && zoomSlider.min !== '') {
+        var zVal = Number(zoomSlider.value);
+        var zMin = Number(zoomSlider.min);
+        if (Number.isFinite(zVal) && Number.isFinite(zMin)) {
+          isZoomed = zVal > zMin;
+        }
+      }
+    }
+
+    // Fallback/confirmation: if any scrollable container inside ytve-timeline overflows horizontally, we are zoomed.
+    if (!isZoomed && timeline) {
+      var scrollables = timeline.querySelectorAll('[id*="scroll"], [class*="scroll"], #container, #timeline-container');
+      for (var si = 0; si < scrollables.length; si++) {
+        var sc = scrollables[si];
+        if (sc.clientWidth > 100 && sc.scrollWidth > sc.clientWidth + 12) {
+          isZoomed = true;
+          break;
+        }
+      }
+      if (!isZoomed && waveform && waveform.parentElement &&
+          waveform.parentElement.clientWidth > 100 &&
+          waveform.parentElement.scrollWidth > waveform.parentElement.clientWidth + 12) {
+        isZoomed = true;
       }
     }
 

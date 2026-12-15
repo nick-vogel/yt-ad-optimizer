@@ -17,7 +17,6 @@
   var Slots = window.MidRollSlots;
   var Audio = window.MidRollAudio;
   var Planner = window.MidRollPlanner;
-  var Healer = window.MidRollHealer;
   var Executor = window.MidRollExecutor;
   var TimelineOverlay = window.MidRollTimelineOverlay;
   var StudioUI = window.MidRollStudioUI;
@@ -103,30 +102,10 @@
     var st = strategyOverride || s.strategy || 'quiet';
     var pacing = s.pacingMs || 50;
     if (st === 'cleanup') {
-      if (s.cleanupMode === 'heal') {
-        return {
-          strategy: 'heal',
-          minSilenceMs: Math.min(s.quietMinSilenceMs || 500, 400),
-          sponsorStartSec: s.sponsorStartSec,
-          sponsorEndSec: s.sponsorEndSec,
-          sponsorBufferSec: s.sponsorBufferSec != null ? s.sponsorBufferSec : 35,
-          pacingMs: pacing,
-        };
-      }
       return {
         strategy: 'cleanup',
-        flaggedOnly: s.cleanupMode ? (s.cleanupMode === 'flagged') : !!s.cleanupFlaggedOnly,
+        flaggedOnly: !!s.cleanupFlaggedOnly,
         minGapSec: s.cleanupMinGapSec || 60,
-        pacingMs: pacing,
-      };
-    }
-    if (st === 'heal') {
-      return {
-        strategy: 'heal',
-        minSilenceMs: Math.min(s.quietMinSilenceMs || 500, 400),
-        sponsorStartSec: s.sponsorStartSec,
-        sponsorEndSec: s.sponsorEndSec,
-        sponsorBufferSec: s.sponsorBufferSec != null ? s.sponsorBufferSec : 35,
         pacingMs: pacing,
       };
     }
@@ -686,8 +665,11 @@
       return;
     }
     var strategy = currentSettings.strategy || 'quiet';
+    var activeCurve = (strategy === 'quiet' && currentSettings.preset && Planner.CURVES[currentSettings.preset])
+      ? Planner.CURVES[currentSettings.preset]
+      : null;
     var minGapMs = strategy === 'quiet'
-      ? (currentSettings.quietMinGapSec || 300) * 1000
+      ? ((activeCurve ? activeCurve.minGapSec : (currentSettings.quietMinGapSec || 75)) * 1000)
       : (strategy === 'interval' && currentSettings.intervalAvoidExisting ? (currentSettings.intervalSec || 60) * 1000 : 0);
 
     var mountContainer = (panel && panel.closest('dialog, tp-yt-paper-dialog, ytcp-uploads-dialog')) || document.body;
@@ -900,10 +882,12 @@
   }
   window.addEventListener('resize', onViewportShift);
   window.addEventListener('scroll', onViewportShift, true);
-  // Catch Studio timeline zoom button clicks, zoom slider drags, and horizontal wheel pans.
+  // Catch Studio timeline zoom button clicks, zoom slider drags/inputs, and horizontal wheel pans.
   document.addEventListener('click', onViewportShift, true);
   document.addEventListener('wheel', onViewportShift, { passive: true, capture: true });
   document.addEventListener('pointerup', onViewportShift, true);
+  document.addEventListener('input', onViewportShift, true);
+  document.addEventListener('change', onViewportShift, true);
 
   function onStorageChanged(changes, area) {
     if (area !== 'sync' || !changes[SETTINGS_V2_KEY]) return;
@@ -927,6 +911,8 @@
     try { document.removeEventListener('click', onViewportShift, true); } catch (_) {}
     try { document.removeEventListener('wheel', onViewportShift, true); } catch (_) {}
     try { document.removeEventListener('pointerup', onViewportShift, true); } catch (_) {}
+    try { document.removeEventListener('input', onViewportShift, true); } catch (_) {}
+    try { document.removeEventListener('change', onViewportShift, true); } catch (_) {}
     try {
       if (chrome.storage && chrome.storage.onChanged) chrome.storage.onChanged.removeListener(onStorageChanged);
     } catch (_) {}
@@ -965,7 +951,7 @@
 
     var strategy = (config && config.strategy) || 'quiet';
     var analysis = null;
-    if (strategy === 'quiet' || strategy === 'heal') {
+    if (strategy === 'quiet') {
       var envRes = await fetchEnvelope();
       if (!envRes.ok) {
         return { snapshot: snap, analysis: null, plan: { ok: false, strategy: strategy, reason: envRes.reason } };
@@ -986,30 +972,6 @@
           },
         };
       }
-    }
-
-    if (strategy === 'heal' && Healer) {
-      var healPlan = Healer.planHealFlaggedSlots(snap, analysis, config);
-      healPlan.strategy = 'heal';
-      healPlan.existingCount = snap.slots.length;
-      healPlan.additions = (healPlan.moves || []).map(function (m) {
-        return {
-          timeMs: m.toMs,
-          fromMs: m.fromMs,
-          toMs: m.toMs,
-          kind: 'heal',
-          score: m.score,
-          quietDurationMs: m.quietDurationMs,
-          edgeMarginMs: m.edgeMarginMs,
-          reason: m.reason,
-          move: m,
-        };
-      });
-      healPlan.removals = [];
-      healPlan.skipped = (healPlan.unhealable || []).map(function (u) {
-        return { timeMs: u.fromMs, reason: u.reason, category: 'unhealable' };
-      });
-      return { snapshot: snap, analysis: analysis, plan: healPlan };
     }
 
     var plan = Planner.buildPlan(snap, analysis, config);
@@ -1049,17 +1011,7 @@
 
       var excl = new Set(Array.isArray(config.excludedKeys) ? config.excludedKeys : []);
 
-      if (plan.strategy === 'heal') {
-        var moves = (plan.moves || []).filter(function (m) { return !excl.has('add:' + m.toMs); });
-        log('Found ' + plan.stats.flagged + ' flagged slots: ' + moves.length + ' healable, ' + plan.stats.unhealable + ' unhealable');
-        if (!moves.length) {
-          log('No flagged slots can be safely healed within +/-15s.');
-          log('=== Complete ===');
-          return;
-        }
-        var healRes = await executor.runHealMoves(moves, { pacingMs: config.pacingMs });
-        log('Healed ' + healRes.confirmed + '/' + healRes.total + ' flagged slots. Review and click Continue/Save in Studio.');
-      } else if (plan.strategy === 'cleanup') {
+      if (plan.strategy === 'cleanup') {
         var filteredRemovals = plan.removals.filter(function (r) { return !excl.has('rem:' + r.timeMs); });
         log('Found ' + plan.stats.found + ' slots: keeping ' + (plan.stats.found - filteredRemovals.length) + ', removing ' + filteredRemovals.length);
         safeSendMessage({
