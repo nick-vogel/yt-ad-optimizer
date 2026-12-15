@@ -1,0 +1,151 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const Slots = require('../lib/slot-model.js');
+const Audio = require('../lib/audio-analysis.js');
+const Planner = require('../lib/planner.js');
+
+function buildMockAnalysis(durationMs, pauseDefs) {
+  const hopMs = 50;
+  const n = Math.floor(durationMs / hopMs);
+  const rms = new Float32Array(n).fill(0.28);
+  for (const p of pauseDefs) {
+    const s = Math.floor(p.startMs / hopMs);
+    const e = Math.ceil(p.endMs / hopMs);
+    for (let i = Math.max(0, s); i < Math.min(n, e); i++) {
+      rms[i] = p.amp != null ? p.amp : 0.01;
+    }
+  }
+  return Audio.analyzeEnvelope({ rms, hopMs, windowMs: 100, durationMs }, { minSilenceMs: 500 });
+}
+
+describe('planner', () => {
+  it('respects existing auto and manual slots and uses DP to pick stronger pauses', () => {
+    const durationMs = 600000; // 10 min
+    const analysis = buildMockAnalysis(durationMs, [
+      // Shallow 0.6s pause at 60s vs deep 2.0s pause at 80s (within 120s minGap -> DP should pick 80s!)
+      { startMs: 60000, endMs: 60600, amp: 0.045 },
+      { startMs: 80000, endMs: 82000, amp: 0.004 },
+      // Pause at 242s right next to an auto slot at 240s -> must be skipped
+      { startMs: 242000, endMs: 244000, amp: 0.005 },
+      // Clean pause at 420s -> must be chosen
+      { startMs: 420000, endMs: 422000, amp: 0.005 },
+    ]);
+
+    const snapshot = Slots.normalizeSnapshot({
+      durationMs,
+      renderData: [
+        { placementTimeMs: 240000, type: 'auto', manualMidrollQualityDisplayType: 'unknown' },
+      ],
+    });
+
+    const plan = Planner.buildPlan(snapshot, analysis, {
+      strategy: 'quiet',
+      minGapSec: 120,
+      addEndpoints: false,
+    });
+
+    assert.equal(plan.ok, true);
+    assert.equal(plan.additions.length, 2);
+    // DP picked the deeper 80s pause over the shallower 60s pause
+    assert.ok(plan.additions[0].timeMs >= 80250 && plan.additions[0].timeMs <= 81750);
+    // And picked 420s, skipping 242s because of the auto slot at 240s
+    assert.ok(plan.additions[1].timeMs >= 420250 && plan.additions[1].timeMs <= 421750);
+    assert.ok(plan.skipped.some(s => s.category === 'auto_conflict'));
+  });
+
+  it('preserves Regular Intervals carpet-bombing when avoidExisting is false and skips conflicts when true', () => {
+    const snapshot = Slots.normalizeSnapshot({
+      durationMs: 180000,
+      renderData: [
+        { placementTimeMs: 60000, type: 'manual', manualMidrollQualityDisplayType: 'unknown' },
+        { placementTimeMs: 92000, type: 'auto', manualMidrollQualityDisplayType: 'unknown' },
+      ],
+    });
+
+    // Classic carpet-bomb mode: start=0 preserved, every 30s, skips only exact 60s collision
+    const carpet = Planner.buildPlan(snapshot, null, {
+      strategy: 'interval',
+      intervalSec: 30,
+      startSec: 0,
+      avoidExisting: false,
+    });
+    assert.equal(carpet.ok, true);
+    assert.deepEqual(carpet.additions.map(a => a.timeMs), [0, 30000, 90000, 120000, 150000]);
+
+    // Spacing-aware mode: skips 30s, 60s, 90s, 120s because they are within 30s of existing 60s/92s
+    const spaced = Planner.buildPlan(snapshot, null, {
+      strategy: 'interval',
+      intervalSec: 30,
+      startSec: 0,
+      avoidExisting: true,
+    });
+    assert.equal(spaced.ok, true);
+    assert.deepEqual(spaced.additions.map(a => a.timeMs), [0, 30000, 150000]);
+  });
+
+  it('never removes auto, unknown-type, or pending_review slots during cleanup', () => {
+    const snapshot = Slots.normalizeSnapshot({
+      durationMs: 600000,
+      renderData: [
+        { placementTimeMs: 60000, type: 'manual', manualMidrollQualityDisplayType: 'pending_review' },
+        { placementTimeMs: 120000, type: 'manual', manualMidrollQualityDisplayType: 'warning' },
+        { placementTimeMs: 125000, type: 'auto', manualMidrollQualityDisplayType: 'warning' },
+        { placementTimeMs: 130000, type: 'unknown_future_type', manualMidrollQualityDisplayType: 'warning' },
+        { placementTimeMs: 240000, type: 'manual', manualMidrollQualityDisplayType: 'unknown' },
+      ],
+    });
+
+    const flaggedOnly = Planner.buildPlan(snapshot, null, {
+      strategy: 'cleanup',
+      flaggedOnly: true,
+    });
+    assert.equal(flaggedOnly.ok, true);
+    assert.deepEqual(flaggedOnly.removals.map(r => r.timeMs), [120000]);
+
+    // Full spacing cleanup protects auto (125s) and unknown (130s), keeps clean spaced manual slots
+    const spacing = Planner.buildPlan(snapshot, null, {
+      strategy: 'cleanup',
+      flaggedOnly: false,
+      minGapSec: 60,
+    });
+    assert.equal(spacing.ok, true);
+    assert.deepEqual(spacing.removals.map(r => r.timeMs), [120000]);
+  });
+
+  it('refuses spacing cleanup when DOM fallback snapshot is incomplete', () => {
+    const partial = Slots.normalizeSnapshot({
+      durationMs: 600000,
+      domComplete: false,
+      domRows: [{ tsDisplay: '01:00:00', hasDeleteBtn: true }],
+    });
+    const res = Planner.buildPlan(partial, null, { strategy: 'cleanup', flaggedOnly: false, minGapSec: 60 });
+    assert.equal(res.ok, false);
+  });
+
+  it('migrates v1.4 settings into v2 cleanly without losing user values', () => {
+    const migrated = Planner.migrateLegacySettings({
+      'insert-interval': '45',
+      'insert-start': '0',
+      'insert-speed': '50',
+      'silence-min-gap': '180',
+      'silence-min-duration': '0.5',
+      'silence-add-endpoints': true,
+      'cleanup-bad-only': false,
+      'interval': '90',
+      'cleanup-speed': '400',
+    });
+
+    assert.equal(migrated.intervalSec, 45);
+    assert.equal(migrated.intervalStartSec, 0);
+    assert.equal(migrated.quietMinGapSec, 180);
+    assert.equal(migrated.quietMinSilenceMs, 500);
+    assert.equal(migrated.preset, 'frequent');
+    assert.equal(migrated.quietAddEndpoints, true);
+    assert.equal(migrated.cleanupFlaggedOnly, false);
+    assert.equal(migrated.cleanupMinGapSec, 90);
+    assert.equal(migrated.pacingMs, 400);
+    assert.equal(migrated.migratedFromV1, true);
+  });
+});

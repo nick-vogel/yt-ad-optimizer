@@ -5,100 +5,121 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <h2>Mid-Roll Manager</h2>
+    <div class="header-row">
+      <h2>Mid-Roll Manager</h2>
+      <span class="version-pill">v2.0</span>
+    </div>
 
     <div id="status">
       <span id="status-dot" class="checking"></span>
       <span id="status-text">Checking...</span>
     </div>
+
     <div id="preview"></div>
+    <div id="progress-bar" style="display: none">
+      <div id="progress-title"></div>
+      <div id="progress-sub"></div>
+      <div class="progress-actions">
+        <button id="pause-btn" type="button">Pause</button>
+        <button id="stop-btn" type="button">Stop</button>
+      </div>
+    </div>
 
     <div class="tab-bar">
-      <button class="tab active" data-tab="insert">Insert</button>
-      <button class="tab" data-tab="silence">Silence</button>
-      <button class="tab" data-tab="cleanup">Cleanup</button>
+      <button class="tab active" data-tab="quiet" type="button">Quiet Breaks</button>
+      <button class="tab" data-tab="interval" type="button">Intervals</button>
+      <button class="tab" data-tab="cleanup" type="button">Cleanup</button>
     </div>
 
-    <div id="tab-insert" class="tab-content active">
-      <div class="control-group">
-        <label for="insert-interval">Place an ad every N seconds</label>
-        <input type="number" id="insert-interval" value="60" min="30" max="1800" step="15" />
+    <!-- Quiet Breaks (default) -->
+    <div id="tab-quiet" class="tab-content active">
+      <div class="preset-bar" role="group" aria-label="Quiet breaks presets">
+        <button class="preset-btn" data-preset="light" type="button">Light<span class="preset-sub">7m / 1.0s</span></button>
+        <button class="preset-btn active" data-preset="balanced" type="button">Balanced<span class="preset-sub">5m / 0.75s</span></button>
+        <button class="preset-btn" data-preset="frequent" type="button">Frequent<span class="preset-sub">3m / 0.5s</span></button>
       </div>
-
-      <div class="control-group">
-        <label for="insert-start">Start at (seconds)</label>
-        <input type="number" id="insert-start" value="60" min="0" max="86400" step="15" />
-      </div>
-
-      <div class="control-group">
-        <label for="insert-speed">Speed (ms) <span class="readout" id="insert-speed-readout"></span></label>
-        <input type="number" id="insert-speed" value="50" min="50" max="2000" step="50" />
-      </div>
-
-      <div class="speed-hint">If your browser lags or placements drop, slow down by increasing the speed (ms) value.</div>
-      <button id="insert-btn" disabled>Insert Ad Slots</button>
-      <button id="endpoints-btn" disabled>Add Ad at Start &amp; End</button>
-    </div>
-
-    <div id="tab-silence" class="tab-content">
-      <div class="control-group">
-        <label for="silence-min-gap">Minimum seconds between ads</label>
-        <input type="number" id="silence-min-gap" value="300" min="5" max="3600" step="5" />
-      </div>
-      <div class="speed-hint">Ads are placed in silent gaps, never closer together than this. Larger = fewer ads.</div>
-
-      <div class="control-group">
-        <label for="silence-sensitivity">Silence sensitivity (%)</label>
-        <input type="number" id="silence-sensitivity" value="25" min="1" max="100" step="1" />
-      </div>
-      <div class="speed-hint">Lower → fewer ads (only near-total silence counts); higher → more ads (subtler quiet moments count too).</div>
-
-      <div class="control-group">
-        <label for="silence-min-duration">Min silence duration (seconds)</label>
-        <input type="number" id="silence-min-duration" value="0.5" min="0.25" max="10" step="0.25" />
-      </div>
-      <div class="speed-hint">How long a quiet stretch must last to qualify as a usable gap.</div>
-
-      <div class="control-group">
-        <label for="silence-speed">Speed (ms) <span class="readout" id="silence-speed-readout"></span></label>
-        <input type="number" id="silence-speed" value="50" min="50" max="2000" step="50" />
-      </div>
-
-      <div class="speed-hint">If your browser lags or placements drop, slow down by increasing the speed (ms) value.</div>
+      <div class="hint">Adaptive audio calibration automatically adjusts to each video's noise floor and speech level.</div>
 
       <div class="checkbox-group">
-        <input type="checkbox" id="silence-add-endpoints" checked />
-        <label for="silence-add-endpoints">Also add an ad at the start &amp; end</label>
+        <input type="checkbox" id="quiet-add-endpoints" />
+        <label for="quiet-add-endpoints">Also add an ad at the start and end</label>
       </div>
 
-      <button id="silence-btn" disabled>Insert Into Silence</button>
+      <button id="quiet-apply-btn" class="primary-btn" disabled type="button">Add Quiet Breaks</button>
     </div>
 
+    <!-- Regular Intervals -->
+    <div id="tab-interval" class="tab-content">
+      <div class="control-group">
+        <label for="interval-sec">Place an ad every N seconds</label>
+        <input type="number" id="interval-sec" value="60" min="15" max="1800" step="15" />
+      </div>
+
+      <div class="control-group">
+        <label for="interval-start">Start at (seconds)</label>
+        <input type="number" id="interval-start" value="60" min="0" max="86400" step="15" />
+      </div>
+
+      <div class="checkbox-group">
+        <input type="checkbox" id="interval-avoid-existing" />
+        <label for="interval-avoid-existing">Avoid existing and automatic slots</label>
+      </div>
+
+      <div class="checkbox-group">
+        <input type="checkbox" id="interval-add-endpoints" />
+        <label for="interval-add-endpoints">Also add an ad at the start and end</label>
+      </div>
+
+      <button id="interval-apply-btn" class="primary-btn" disabled type="button">Insert Ad Slots</button>
+      <button id="endpoints-btn" class="secondary-btn" disabled type="button">Add Ad at Start &amp; End Only</button>
+    </div>
+
+    <!-- Cleanup -->
     <div id="tab-cleanup" class="tab-content">
       <div class="checkbox-group">
-        <input type="checkbox" id="cleanup-bad-only" checked />
-        <label for="cleanup-bad-only">Only remove flagged (bad) ad slots</label>
+        <input type="checkbox" id="cleanup-flagged-only" checked />
+        <label for="cleanup-flagged-only">Only remove verified flagged slots</label>
       </div>
 
       <div class="control-group" id="cleanup-interval-group">
-        <label for="interval">Min seconds between ads</label>
-        <input type="number" id="interval" value="60" min="5" max="600" step="5" />
+        <label for="cleanup-min-gap">Min seconds between kept ads</label>
+        <input type="number" id="cleanup-min-gap" value="60" min="5" max="600" step="5" />
       </div>
+      <div class="hint">Automatic slots and pending reviews are always protected.</div>
 
-      <div class="control-group">
-        <label for="cleanup-speed">Speed (ms) <span class="readout" id="cleanup-speed-readout"></span></label>
-        <input type="number" id="cleanup-speed" value="50" min="50" max="2000" step="50" />
-      </div>
-
-      <div class="speed-hint">If your browser lags or placements drop, slow down by increasing the speed (ms) value.</div>
-      <button id="run-btn" disabled>Run Cleanup</button>
+      <button id="cleanup-apply-btn" class="primary-btn" disabled type="button">Run Cleanup</button>
     </div>
-    <button id="stop-btn" style="display: none">Stop</button>
+
+    <!-- Shared Customize drawer (one pacing control for all modes) -->
+    <details id="customize-details" class="customize-box">
+      <summary>Customize spacing &amp; pacing</summary>
+      <div class="customize-body">
+        <div class="control-group quiet-only-opt">
+          <label for="quiet-min-gap">Quiet Breaks min gap (seconds)</label>
+          <input type="number" id="quiet-min-gap" value="300" min="5" max="3600" step="5" />
+        </div>
+        <div class="control-group quiet-only-opt">
+          <label for="quiet-min-duration">Min quiet duration (seconds)</label>
+          <input type="number" id="quiet-min-duration" value="0.75" min="0.25" max="10" step="0.25" />
+        </div>
+        <div class="control-group">
+          <label for="pacing-ms">Placement pacing (ms) <span class="readout" id="pacing-readout"></span></label>
+          <input type="number" id="pacing-ms" value="250" min="50" max="2000" step="50" />
+        </div>
+        <div class="hint">Each click waits for Studio to confirm before moving on. Increase pacing if your computer or connection is slow.</div>
+      </div>
+    </details>
+
+    <button id="revert-btn" class="secondary-btn" style="display: none" type="button">Revert Last Run</button>
+
     <div id="summary"></div>
     <div id="log-area"></div>
 
-    <button id="done-btn">Done</button>
+    <button id="done-btn" type="button">Done</button>
 
+    <script src="lib/slot-model.js"></script>
+    <script src="lib/audio-analysis.js"></script>
+    <script src="lib/planner.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

@@ -1,0 +1,146 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const Audio = require('../lib/audio-analysis.js');
+
+function makeSyntheticWaveform({ durationSec, sampleRate = 100, speechAmp = 0.25, noiseAmp = 0.015, pauses = [], spikes = [] }) {
+  const n = Math.round(durationSec * sampleRate);
+  const samples = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = i / sampleRate;
+    let amp = speechAmp;
+    for (const p of pauses) {
+      if (t >= p.start && t <= p.end) {
+        amp = p.amp != null ? p.amp : noiseAmp;
+        break;
+      }
+    }
+    for (const s of spikes) {
+      if (t >= s.start && t <= s.end) {
+        amp = s.amp;
+        break;
+      }
+    }
+    // Alternating signed signal (like raw PCM waveform data)
+    samples[i] = amp * Math.sin(i * 1.13 + 0.4);
+  }
+  return samples;
+}
+
+describe('audio-analysis', () => {
+  it('stays immune to a single loud SFX spike that broke v1.4 global-peak thresholding', () => {
+    const durationSec = 180;
+    const pauses = [
+      { start: 30.2, end: 31.4, amp: 0.012 },
+      { start: 95.3, end: 96.5, amp: 0.010 },
+      { start: 150.1, end: 151.3, amp: 0.014 },
+    ];
+    const spikes = [{ start: 60.0, end: 60.6, amp: 0.99 }];
+
+    const samples = makeSyntheticWaveform({ durationSec, sampleRate: 105, speechAmp: 0.24, pauses, spikes });
+    const env = Audio.computeRmsEnvelope(samples, durationSec * 1000);
+    const analysis = Audio.analyzeEnvelope(env, { minSilenceMs: 750 });
+
+    assert.equal(analysis.ok, true);
+    assert.equal(analysis.runs.length, 3);
+    // Every detected run aligns with the real pauses, none inside normal speech
+    assert.ok(Math.abs(analysis.runs[0].startMs - 30200) <= 150);
+    assert.ok(Math.abs(analysis.runs[1].startMs - 95300) <= 150);
+    assert.ok(Math.abs(analysis.runs[2].startMs - 150100) <= 150);
+  });
+
+  it('places candidates inside a 0.6s pause at ms precision away from speech edges', () => {
+    const durationSec = 120;
+    const pauses = [{ start: 64.3, end: 64.9, amp: 0.01 }];
+    const samples = makeSyntheticWaveform({ durationSec, sampleRate: 100, speechAmp: 0.28, pauses });
+    const env = Audio.computeRmsEnvelope(samples, durationSec * 1000);
+    const analysis = Audio.analyzeEnvelope(env, { minSilenceMs: 500 });
+
+    assert.equal(analysis.ok, true);
+    assert.equal(analysis.runs.length, 1);
+    const cands = Audio.generateCandidatesForRun(analysis.runs[0], analysis, 60000);
+    assert.ok(cands.length >= 1);
+    const best = cands.reduce((a, b) => (b.score > a.score ? b : a));
+    // Must stay strictly inside [64300, 64900] with margin (not rounded to 64000!)
+    assert.ok(best.timeMs >= 64400 && best.timeMs <= 64800, `expected interior ms, got ${best.timeMs}`);
+    assert.ok(best.edgeMarginMs >= 100);
+  });
+
+  it('steps through a long opening silence at minGap cadence', () => {
+    const durationSec = 420;
+    const pauses = [{ start: 0, end: 360, amp: 0.008 }];
+    const samples = makeSyntheticWaveform({ durationSec, sampleRate: 64, speechAmp: 0.3, pauses });
+    const env = Audio.computeRmsEnvelope(samples, durationSec * 1000);
+    const analysis = Audio.analyzeEnvelope(env, { minSilenceMs: 500 });
+
+    assert.equal(analysis.ok, true);
+    assert.ok(analysis.runs.length >= 1);
+    const cands = Audio.generateCandidatesForRun(analysis.runs[0], analysis, 120000);
+    assert.ok(cands.length >= 3);
+    // First candidate should be near the start of the opening silence, not the midpoint (180s)
+    assert.ok(cands[0].timeMs < 5000, `expected opening candidate near start, got ${cands[0].timeMs}`);
+  });
+
+  it('rejects flat zero and flat constant waveforms without generating bogus placements', () => {
+    const zeros = new Float32Array(6400);
+    const envZero = Audio.computeRmsEnvelope(zeros, 100000);
+    const resZero = Audio.analyzeEnvelope(envZero);
+    assert.equal(resZero.ok, false);
+    assert.equal(resZero.reason, 'flat_zero_waveform');
+
+    const constant = new Float32Array(6400).fill(0.4);
+    const envConst = Audio.computeRmsEnvelope(constant, 100000);
+    const resConst = Audio.analyzeEnvelope(envConst);
+    assert.equal(resConst.ok, false);
+    assert.equal(resConst.reason, 'flat_constant_waveform');
+  });
+
+  it('handles sparse recordings (>95% silence) cleanly', () => {
+    const durationSec = 200;
+    // Only 3% of the video has speech (6 seconds out of 200)
+    const samples = makeSyntheticWaveform({
+      durationSec,
+      sampleRate: 64,
+      speechAmp: 0.005,
+      spikes: [
+        { start: 50, end: 53, amp: 0.4 },
+        { start: 140, end: 143, amp: 0.4 },
+      ],
+    });
+    const env = Audio.computeRmsEnvelope(samples, durationSec * 1000);
+    const analysis = Audio.analyzeEnvelope(env, { minSilenceMs: 1000 });
+    assert.equal(analysis.ok, true);
+    assert.ok(analysis.runs.length >= 2);
+  });
+
+  it('analyzes a synthetic 12-hour envelope quickly without drift', () => {
+    // 12 hours at 50ms hops = 864,000 hops
+    const durationMs = 12 * 3600 * 1000;
+    const hopMs = 50;
+    const n = durationMs / hopMs;
+    const rms = new Float32Array(n).fill(0.25);
+    // Insert a clean 2-second pause near 11h 55m
+    const pauseStartHop = Math.floor(((11 * 3600 + 55 * 60) * 1000) / hopMs);
+    for (let i = pauseStartHop; i < pauseStartHop + 40; i++) rms[i] = 0.008;
+
+    const t0 = Date.now();
+    const analysis = Audio.analyzeEnvelope({ rms, hopMs, windowMs: 100, durationMs }, { minSilenceMs: 1000 });
+    const elapsed = Date.now() - t0;
+
+    assert.equal(analysis.ok, true);
+    assert.equal(analysis.runs.length, 1);
+    assert.ok(Math.abs(analysis.runs[0].startMs - (11 * 3600 + 55 * 60) * 1000) <= 100);
+    assert.ok(elapsed < 2000, `12h analysis took too long: ${elapsed}ms`);
+  });
+
+  it('round-trips RMS envelopes through Uint16 base64 codec with negligible error', () => {
+    const original = new Float32Array([0, 0.001, 0.05, 0.25, 0.7891, 1.0]);
+    const enc = Audio.encodeRmsToBase64(original);
+    const dec = Audio.decodeRmsFromBase64(enc.b64, enc.maxRms, enc.length);
+    assert.equal(dec.length, original.length);
+    for (let i = 0; i < original.length; i++) {
+      assert.ok(Math.abs(dec[i] - original[i]) < 1e-4, `mismatch at ${i}: ${dec[i]} vs ${original[i]}`);
+    }
+  });
+});

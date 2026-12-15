@@ -1,93 +1,37 @@
 (function () {
   'use strict';
 
-  // ─── Idempotency / orphan-aware guard ────────────────────────
-  // This content script can be (re)injected programmatically by the popup when
-  // the statically-injected instance is missing or orphaned (e.g. after the
-  // extension is reloaded, which invalidates its chrome.runtime). A plain boolean
-  // flag would let a dead instance permanently block a fresh one, so instead a
-  // live instance exposes a heartbeat that only returns true while its runtime is
-  // valid. A newcomer defers to a genuinely live incumbent, but takes over a dead one.
+  // Idempotency / orphan-aware guard:
+  // If a prior instance's chrome.runtime is still valid, defer to it.
+  // If it was orphaned after extension reload, cleanly replace it.
   function selfRuntimeValid() {
     try { return !!(chrome.runtime && chrome.runtime.id); } catch (_) { return false; }
   }
   if (typeof window.__midRollAlive === 'function') {
     var incumbentAlive = false;
     try { incumbentAlive = window.__midRollAlive(); } catch (_) { incumbentAlive = false; }
-    if (incumbentAlive) return; // a genuinely live instance already owns this page
-    // else: incumbent is orphaned/dead — fall through and take over
+    if (incumbentAlive) return;
   }
   window.__midRollAlive = function () { return selfRuntimeValid(); };
 
+  var Slots = window.MidRollSlots;
+  var Audio = window.MidRollAudio;
+  var Planner = window.MidRollPlanner;
+  var Executor = window.MidRollExecutor;
+
   var PREFIX = '[MidRollMgr]';
+  var PROTOCOL_VERSION = 2;
   var VERSION = (function () {
-    try { return chrome.runtime.getManifest().version; } catch (_) { return '?'; }
+    try { return chrome.runtime.getManifest().version; } catch (_) { return '2.0.0'; }
   })();
 
-  // Run state lives on window so a stray second instance (during a re-injection
-  // race) can never start a concurrent run/insert.
-  function isRunning() { return !!window.__midRollRunning; }
-  function setRunning(v) { window.__midRollRunning = !!v; }
+  var SESSION_ID = 's_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  var MAX_LOG_HISTORY = 120;
+  var logHistory = [];
 
-  // Cooperative cancellation: a 'stop' message flips this, and the insert/delete
-  // loops check it between iterations to bail out cleanly.
-  function isCancelled() { return !!window.__midRollCancel; }
-  function setCancel(v) { window.__midRollCancel = !!v; }
-
-  // ─── Utilities ───────────────────────────────────────────────
-
-  function sleep(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
-  }
-
-  // Firefox isolates content-script objects from MAIN-world page scripts (Xray vision):
-  // a raw CustomEvent detail created here throws "Permission denied to access property X"
-  // when page-bridge.js reads it. cloneInto() copies the payload into the page scope so
-  // the bridge can read it. Chrome has no such global and no membrane, so pass through.
-  function toPageDetail(detail) {
-    return (typeof cloneInto === 'function') ? cloneInto(detail, window) : detail;
-  }
-
-  function parseFramestamp(str) {
-    if (!str) return NaN;
-    var parts = str.trim().split(':').map(Number);
-    if (parts.some(isNaN)) return NaN;
-    // YouTube emits H:MM:SS:FF once a video passes one hour (hours unbounded,
-    // so this covers 12h+ videos), MM:SS:FF otherwise.
-    if (parts.length === 4) return parts[0] * 3600 + parts[1] * 60 + parts[2] + parts[3] / 30;
-    if (parts.length === 3) return parts[0] * 60 + parts[1] + parts[2] / 30;
-    if (parts.length === 2) return parts[0] * 60 + parts[1];
-    return NaN;
-  }
-
-  function pad2(n) {
-    return n < 10 ? '0' + n : '' + n;
-  }
-
-  function formatTime(sec) {
-    if (sec == null || isNaN(sec)) return '??:??';
-    var h = Math.floor(sec / 3600);
-    var m = Math.floor((sec % 3600) / 60);
-    var s = Math.floor(sec % 60);
-    if (h > 0) return h + ':' + pad2(m) + ':' + pad2(s);
-    return m + ':' + pad2(s);
-  }
-
-  function secsToFramestamp(sec) {
-    var h = Math.floor(sec / 3600);
-    var m = Math.floor((sec % 3600) / 60);
-    var s = Math.floor(sec % 60);
-    if (h > 0) return h + ':' + pad2(m) + ':' + pad2(s) + ':00';
-    return pad2(m) + ':' + pad2(s) + ':00';
-  }
-
-  function getVideoDurationSec() {
-    var fi = document.querySelector('ytve-framestamp-input');
-    var ms = fi ? parseInt(fi.getAttribute('data-duration-ms'), 10) : 0;
-    if (!ms) {
-      ms = parseInt(document.documentElement.getAttribute('data-ytadopt-duration-ms'), 10) || 0;
-    }
-    return (ms || 0) / 1000;
+  // Clean up any resources left behind by an orphaned earlier instance.
+  if (window.__midRollCleanup) {
+    try { window.__midRollCleanup(); } catch (_) {}
   }
 
   function safeSendMessage(msg) {
@@ -97,678 +41,545 @@
   function log(text, level) {
     level = level || 'info';
     console.log(PREFIX, text);
+    var entry = { text: text, level: level };
+    logHistory.push(entry);
+    if (logHistory.length > MAX_LOG_HISTORY) {
+      logHistory.splice(0, logHistory.length - MAX_LOG_HISTORY);
+    }
     safeSendMessage({ type: 'log', text: text, level: level });
   }
 
-  function sendStatus(ready, info, durationSec) {
-    safeSendMessage({ type: 'status', ready: ready, info: info || '', durationSec: durationSec || 0 });
+  function clearLogs() {
+    logHistory = [];
   }
 
-  // ─── Readiness Detection ─────────────────────────────────────
+  // ─── Scoped Studio DOM Helpers ───────────────────────────────
+
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function findActivePanel() {
+    var panels = document.querySelectorAll(SEL.panel);
+    if (!panels.length) return null;
+    for (var i = panels.length - 1; i >= 0; i--) {
+      if (isVisible(panels[i])) return panels[i];
+    }
+    return panels[panels.length - 1];
+  }
 
   function isOnMonetizationPage() {
     return /^https:\/\/studio\.youtube\.com\/video\/[^/]+\/monetization/.test(location.href);
   }
 
-  function checkReadiness() {
-    var panel = document.querySelector(SEL.panel);
-    var onMonetization = isOnMonetizationPage();
-    if (!panel) {
-      return {
-        ready: false,
-        reason: onMonetization ? 'Options panel not found' : 'Open the mid-roll ad slots editor',
-      };
-    }
-    // Panel is open → the extension is usable. Duration is advisory only:
-    // cleanup never reads it, and insert aborts gracefully on its own if it's
-    // still 0, so gating readiness on it only produces false "not ready" states.
+  function readDomFallbackRows(panel) {
+    if (!panel) return [];
     var rows = panel.querySelectorAll(SEL.row);
-    var dur = getVideoDurationSec();
-    var contextStr = onMonetization ? '' : ' — upload dialog';
-    var durNote = dur > 0 ? (', ' + formatTime(dur) + ' long') : ' (duration loading…)';
-    return {
-      ready: true,
-      reason: 'Ready (' + rows.length + ' ad slots' + durNote + ')' + contextStr,
-      durationSec: dur,
-    };
-  }
-
-  var readinessDebounce = null;
-  function onDomChange() {
-    clearTimeout(readinessDebounce);
-    readinessDebounce = setTimeout(function () {
-      var state = checkReadiness();
-      sendStatus(state.ready, state.reason, state.durationSec);
-    }, 500);
-  }
-
-  // Disconnect/clear anything left behind by a prior (possibly orphaned) instance
-  // before installing fresh watchers, so they don't stack up.
-  if (window.__midRollObserver) { try { window.__midRollObserver.disconnect(); } catch (_) {} }
-  if (window.__midRollUrlTimer) { try { clearInterval(window.__midRollUrlTimer); } catch (_) {} }
-
-  var observer = new MutationObserver(onDomChange);
-  observer.observe(document.body, { childList: true, subtree: true });
-  window.__midRollObserver = observer;
-
-  var lastHref = location.href;
-  window.__midRollUrlTimer = setInterval(function () {
-    if (location.href !== lastHref) {
-      lastHref = location.href;
-      onDomChange();
-    }
-  }, 1000);
-
-  onDomChange();
-
-  // ─── Message Listener ────────────────────────────────────────
-
-  chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
-    if (msg.type === 'ping') {
-      sendResponse({ alive: true });
-      return;
-    }
-    if (msg.type === 'checkReady') {
-      sendResponse(checkReadiness());
-      return;
-    }
-    if (msg.type === 'preview') {
-      computePreview(msg.config)
-        .then(function (res) { sendResponse(res || { ok: false }); })
-        .catch(function () { sendResponse({ ok: false }); });
-      return true; // async response
-    }
-    if (msg.type === 'stop') {
-      setCancel(true);
-      sendResponse({ stopped: true });
-      return;
-    }
-    if (msg.type === 'run') {
-      if (isRunning()) {
-        sendResponse({ started: false, reason: 'Already running' });
-        return;
-      }
-      setRunning(true);
-      setCancel(false);
-      sendResponse({ started: true });
-      runOptimizer(msg.config).finally(function () {
-        setRunning(false);
-        safeSendMessage({ type: 'done' });
-      });
-      return true;
-    }
-    if (msg.type === 'insert') {
-      if (isRunning()) {
-        sendResponse({ started: false, reason: 'Already running' });
-        return;
-      }
-      setRunning(true);
-      setCancel(false);
-      sendResponse({ started: true });
-      runInsert(msg.config).finally(function () {
-        setRunning(false);
-        safeSendMessage({ type: 'done' });
-      });
-      return true;
-    }
-  });
-
-  // ─── Phase A: Read All Rows ──────────────────────────────────
-
-  function phaseA(quiet) {
-    function plog(t, l) { if (!quiet) log(t, l); }
-    plog('Phase A: Reading ad break rows...');
-    var panel = document.querySelector(SEL.panel);
-    if (!panel) { plog('Panel not found', 'error'); return []; }
-
-    var rows = panel.querySelectorAll(SEL.row);
-    var result = [];
-
+    var out = [];
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
-
-      var labelEl = row.querySelector(SEL.rowLabel);
-      var labelText = labelEl ? labelEl.textContent.trim().toLowerCase() : '';
-      var type = 'unknown';
-      if (labelText.indexOf('manual') !== -1) type = 'manual';
-      else if (labelText.indexOf('automatic') !== -1) type = 'automatic';
-
+      if (!row.isConnected) continue;
       var tsInput = row.querySelector(SEL.rowTimestampInput);
       var tsValue = tsInput ? tsInput.value : '';
-      var timeSec = parseFramestamp(tsValue);
-
+      var hasDeleteBtn = !!row.querySelector(SEL.rowDeleteBtn);
       var qualityContainer = row.querySelector(SEL.rowQualityContainer);
-      var hasWarningContent = qualityContainer &&
-        qualityContainer.textContent.trim().length > 0;
-
-      var isWarning = hasWarningContent ||
-        row.classList.contains('is-warning') ||
-        row.hasAttribute('is-warning');
-
-      result.push({
-        index: i,
-        rowEl: row,
-        type: type,
-        timeSec: timeSec,
+      var hasWarningAttr = row.classList.contains('is-warning') || row.hasAttribute('is-warning');
+      var hasWarningIcon = !!(qualityContainer && qualityContainer.querySelector('[is-warning], .warning, iron-icon, yt-icon'));
+      out.push({
         tsDisplay: tsValue,
-        isWarning: isWarning,
-        deleteBtn: row.querySelector(SEL.rowDeleteBtn),
+        hasDeleteBtn: hasDeleteBtn,
+        isWarning: hasWarningAttr || hasWarningIcon,
       });
     }
-
-    plog('Phase A: Found ' + result.length + ' ad slots (' +
-      result.filter(function (r) { return r.type === 'manual'; }).length + ' manual, ' +
-      result.filter(function (r) { return r.type === 'automatic'; }).length + ' automatic, ' +
-      result.filter(function (r) { return r.isWarning; }).length + ' warnings)');
-
-    return result;
+    return out;
   }
 
-  // ─── Phase B: Filter ─────────────────────────────────────────
-
-  function phaseB(slots, intervalSec, badOnly, quiet) {
-    function plog(t, l) { if (!quiet) log(t, l); }
-    function psummary(m) { if (!quiet) safeSendMessage(m); }
-    slots.sort(function (a, b) { return a.timeSec - b.timeSec; });
-
-    // Bad-only: remove just the slots flagged "unlikely to show ads" (and never
-    // automatics), leaving every other manual placement untouched. Used after a
-    // silence pass to prune only the slots YouTube flagged.
-    if (badOnly) {
-      plog('Phase B: Filtering (flagged/bad slots only)...');
-      var keepB = [];
-      var removeB = [];
-      for (var bi = 0; bi < slots.length; bi++) {
-        var sb = slots[bi];
-        if (sb.isWarning && sb.type !== 'automatic') {
-          removeB.push(sb);
-          plog('  ' + sb.tsDisplay + ' — REMOVE (flagged)');
-        } else {
-          keepB.push(sb);
-        }
-      }
-      plog('Phase B: Keeping ' + keepB.length + ', removing ' + removeB.length);
-      psummary({ type: 'summary', found: slots.length, keeping: keepB.length, deleting: removeB.length });
-      return { keep: keepB, remove: removeB };
-    }
-
-    plog('Phase B: Filtering (interval=' + intervalSec + 's)...');
-
-    var autoTimes = [];
-    for (var a = 0; a < slots.length; a++) {
-      if (slots[a].type === 'automatic') autoTimes.push(slots[a].timeSec);
-    }
-
-    function tooCloseToAuto(t) {
-      for (var j = 0; j < autoTimes.length; j++) {
-        if (Math.round(Math.abs(t - autoTimes[j])) < intervalSec) return autoTimes[j];
-      }
-      return null;
-    }
-
-    var keep = [];
-    var remove = [];
-    var lastKeptManualTime = -Infinity;
-
-    for (var i = 0; i < slots.length; i++) {
-      var s = slots[i];
-      var t = s.timeSec;
-
-      if (s.type === 'automatic') {
-        keep.push(s);
-        plog('  ' + s.tsDisplay + ' — KEEP (automatic)');
-        continue;
-      }
-
-      if (s.isWarning) {
-        remove.push(s);
-        plog('  ' + s.tsDisplay + ' — REMOVE (warning)');
-        continue;
-      }
-
-      if (s.type === 'manual') {
-        var nearAuto = tooCloseToAuto(t);
-        if (nearAuto !== null) {
-          remove.push(s);
-          plog('  ' + s.tsDisplay + ' — REMOVE (too close to automatic at ' + formatTime(nearAuto) + ')');
-          continue;
-        }
-
-        var delta = t - lastKeptManualTime;
-        if (Math.round(delta) < intervalSec) {
-          remove.push(s);
-          plog('  ' + s.tsDisplay + ' — REMOVE (too close: ' + Math.round(delta) + 's < ' + intervalSec + 's)');
-        } else {
-          keep.push(s);
-          lastKeptManualTime = t;
-          plog('  ' + s.tsDisplay + ' — KEEP (manual, gap=' + Math.round(delta) + 's)');
-        }
-        continue;
-      }
-
-      keep.push(s);
-      plog('  ' + s.tsDisplay + ' — KEEP (unknown type)');
-    }
-
-    plog('Phase B: Keeping ' + keep.length + ', removing ' + remove.length);
-    psummary({
-      type: 'summary',
-      found: slots.length,
-      keeping: keep.length,
-      deleting: remove.length,
-    });
-
-    return { keep: keep, remove: remove };
-  }
-
-  // ─── Phase C: Delete ─────────────────────────────────────────
-
-  // Find the live row matching a timestamp string. The list re-renders/virtualizes
-  // as rows are deleted, so captured button references go stale — always re-query.
-  function findLiveRowByTimestamp(tsDisplay) {
-    var panel = document.querySelector(SEL.panel);
+  function findInsertButton(panel) {
     if (!panel) return null;
-    var rows = panel.querySelectorAll(SEL.row);
-    for (var i = 0; i < rows.length; i++) {
-      if (!rows[i].isConnected) continue;
-      var input = rows[i].querySelector(SEL.rowTimestampInput);
-      if (input && input.value === tsDisplay) return rows[i];
+    var btn = panel.querySelector(SEL.insertBtn + ' button') || panel.querySelector(SEL.insertBtn);
+    if (btn) return btn;
+    var buttons = panel.querySelectorAll('ytcp-button');
+    for (var i = 0; i < buttons.length; i++) {
+      var tid = buttons[i].getAttribute('test-id') || '';
+      if (tid.indexOf('insert') !== -1 || tid.indexOf('add-ad') !== -1) {
+        return buttons[i].querySelector('button') || buttons[i];
+      }
     }
     return null;
   }
 
-  async function phaseC(toRemove, config) {
-    if (config.dryRun) {
-      log('Phase C: DRY RUN — skipping deletion of ' + toRemove.length + ' slots');
-      return 0;
-    }
-
-    log('Phase C: Deleting ' + toRemove.length + ' slots...');
-
-    // Delete newest-first so removals don't shift the rows we haven't reached yet.
-    toRemove.sort(function (a, b) { return b.timeSec - a.timeSec; });
-
-    var speed = config.speedMs || 150;
-    var deleted = 0;
-
-    for (var i = 0; i < toRemove.length; i++) {
-      if (isCancelled()) {
-        log('Stopped by user — deleted ' + deleted + ' of ' + toRemove.length, 'warn');
-        break;
-      }
-      var s = toRemove[i];
-
-      try {
-        var row = findLiveRowByTimestamp(s.tsDisplay);
-        if (!row) {
-          log('  ' + s.tsDisplay + ' — row not found, skipping', 'warn');
-          continue;
-        }
-
-        var btn = row.querySelector(SEL.rowDeleteBtn);
-        if (!btn) {
-          log('  ' + s.tsDisplay + ' — no delete button found, skipping', 'warn');
-          continue;
-        }
-
-        // Bring virtualized rows into the rendered viewport before clicking.
-        btn.scrollIntoView({ block: 'center' });
-        await sleep(Math.max(Math.floor(speed / 2), 30));
-
-        btn.click();
-        await sleep(speed);
-
-        // Confirm the row actually went away before counting it.
-        if (findLiveRowByTimestamp(s.tsDisplay)) {
-          log('  ' + s.tsDisplay + ' — still present after delete, skipping', 'warn');
-          continue;
-        }
-
-        deleted++;
-        log('  ' + s.tsDisplay + ' — deleted');
-      } catch (err) {
-        log('  ' + s.tsDisplay + ' — error: ' + err.message, 'error');
+  function findManualRowDeleteBtn(panel, targetMs) {
+    if (!panel) return null;
+    var rows = panel.querySelectorAll(SEL.row);
+    var bestBtn = null;
+    var bestDist = Infinity;
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (!row.isConnected) continue;
+      // Only consider rows that actually expose a delete button (manual slots).
+      var delBtn = row.querySelector(SEL.rowDeleteBtn);
+      if (!delBtn) continue;
+      var tsInput = row.querySelector(SEL.rowTimestampInput);
+      if (!tsInput) continue;
+      var rowMs = Slots.parseFramestampToMs(tsInput.value);
+      if (!Number.isFinite(rowMs)) continue;
+      var dist = Math.abs(rowMs - targetMs);
+      if (dist < bestDist && dist <= 1500) {
+        bestDist = dist;
+        bestBtn = delBtn;
       }
     }
-
-    log('Phase C: Deleted ' + deleted + '/' + toRemove.length);
-    return deleted;
+    return bestBtn;
   }
 
-  // ─── Orchestrator ────────────────────────────────────────────
-
-  async function runOptimizerInternal(config) {
-    var state = checkReadiness();
-    if (!state.ready) {
-      log('Aborted: ' + state.reason, 'error');
-      return;
-    }
-
-    var slots = phaseA();
-    if (slots.length === 0) { log('No slots to process'); return; }
-
-    var filtered = phaseB(slots, config.intervalSec || 60, config.badOnly);
-    if (filtered.remove.length === 0) {
-      log('Nothing to remove — all slots pass filter');
-      return;
-    }
-
-    await phaseC(filtered.remove, config);
-  }
-
-  async function runOptimizer(config) {
-    log('=== Starting optimizer (v' + VERSION + ') ===');
-    if (config.badOnly) {
-      log('Config: remove flagged/bad slots only, dryRun=' + config.dryRun + ', speed=' + config.speedMs + 'ms');
-    } else {
-      log('Config: interval=' + config.intervalSec + 's, dryRun=' + config.dryRun + ', speed=' + config.speedMs + 'ms');
-    }
-
-    try {
-      await runOptimizerInternal(config);
-    } catch (err) {
-      log('Unexpected error: ' + err.message, 'error');
-    }
-
-    log('=== Complete ===');
-  }
-
-  // ─── Insert Mode ─────────────────────────────────────────────
-
-  function getExistingTimesSet() {
-    var panel = document.querySelector(SEL.panel);
-    if (!panel) return new Set();
-    var inputs = panel.querySelectorAll(SEL.row + ' ' + SEL.rowTimestampInput);
-    var times = new Set();
-    for (var i = 0; i < inputs.length; i++) {
-      var t = parseFramestamp(inputs[i].value);
-      if (!isNaN(t)) times.add(Math.round(t));
-    }
-    return times;
-  }
-
-  function seekPlayheadOnce(sec) {
+  function waitForPanelMutation(timeoutMs) {
     return new Promise(function (resolve) {
-      function onResult(e) {
-        if (e.detail.type !== 'seek') return;
-        document.removeEventListener('ytadopt-result', onResult);
-        resolve(e.detail);
-      }
-      document.addEventListener('ytadopt-result', onResult);
-
-      document.dispatchEvent(new CustomEvent('ytadopt-seek', {
-        detail: toPageDetail({ ms: Math.round(sec * 1000) })
-      }));
-
-      setTimeout(function () {
-        document.removeEventListener('ytadopt-result', onResult);
-        resolve({ success: false, info: 'timeout — consider slowing down by increasing the speed (ms) value' });
-      }, 3000);
-    });
-  }
-
-  async function seekPlayhead(sec) {
-    var result = await seekPlayheadOnce(sec);
-    if (result.success) return result;
-    // One retry after a short backoff — the timeline element may have been
-    // mid-rerender on the first attempt.
-    await sleep(150);
-    return await seekPlayheadOnce(sec);
-  }
-
-  // Ask the page bridge to reduce Studio's audio waveform to silent segments.
-  // Resolves to { success, segments:[{startSec,endSec}], info }.
-  function analyzeAudio(opts) {
-    return new Promise(function (resolve) {
-      function onResult(e) {
-        if (e.detail.type !== 'analyzeAudio') return;
-        document.removeEventListener('ytadopt-result', onResult);
-        resolve({
-          success: e.detail.success,
-          segments: e.detail.value || [],
-          info: e.detail.info,
-        });
-      }
-      document.addEventListener('ytadopt-result', onResult);
-
-      document.dispatchEvent(new CustomEvent('ytadopt-analyzeAudio', {
-        detail: toPageDetail({
-          tolerancePct: opts.tolerancePct,
-          minSilenceMs: opts.minSilenceMs,
-        })
-      }));
-
-      setTimeout(function () {
-        document.removeEventListener('ytadopt-result', onResult);
-        resolve({ success: false, segments: [], info: 'audio analysis timed out' });
-      }, 6000); // headroom over the bridge's waveform-load retries (~4s)
-    });
-  }
-
-  // Fill each silent segment with ads at a minGapSec cadence, walking segments in
-  // time order. A short gap yields one ad near its start; a long quiet stretch
-  // yields several, spaced minGapSec apart. The first candidate in each segment is
-  // clamped so cross-segment spacing also honors minGapSec, so two nearby gaps
-  // never produce ads closer together than that. Anchoring at the segment start
-  // (rather than its midpoint) means the earliest silence lands an ad near its
-  // beginning (~00:00) instead of the middle of a long opening quiet region.
-  function pickSilencesWithSpacing(segments, minGapSec) {
-    var sorted = segments.slice().sort(function (a, b) { return a.startSec - b.startSec; });
-    var picked = [];
-    var last = -Infinity;
-    for (var i = 0; i < sorted.length; i++) {
-      var seg = sorted[i];
-      // First candidate inside this segment that also honors the global gap from
-      // the previous placed ad. For the very first segment this is its start.
-      var t = last === -Infinity ? seg.startSec : Math.max(seg.startSec, last + minGapSec);
-      // Step through the segment; t < endSec avoids landing on the resume boundary.
-      while (t < seg.endSec) {
-        var r = Math.round(t);
-        if (r !== last) picked.push(r); // guard against rounding duplicates
-        last = t;
-        t += minGapSec;
-      }
-    }
-    return picked;
-  }
-
-  // Append a start (00:00) and a moment-before-end slot, skipping times that
-  // already have an ad or are already queued. Shared by the standalone endpoints
-  // button and the Silence-tab "add start & end" checkbox.
-  function addEndpoints(timesToInsert, existingTimes, endSec) {
-    var endMargin = 1; // a moment before the end
-    var candidates = [0, Math.round(endSec - endMargin)];
-    for (var e = 0; e < candidates.length; e++) {
-      var c = candidates[e];
-      if (c >= 0 && c < endSec && !existingTimes.has(c) && timesToInsert.indexOf(c) === -1) {
-        timesToInsert.push(c);
-      }
-    }
-  }
-
-  // Non-destructive count of what an action would do with the given settings,
-  // for the popup's live estimate. Reuses the real placement/filter logic
-  // (phaseA/phaseB, analyzeAudio, pickSilencesWithSpacing) in quiet mode so the
-  // preview can never drift from what running actually does.
-  async function computePreview(config) {
-    if (!document.querySelector(SEL.panel)) return { ok: false };
-
-    if (config.kind === 'cleanup') {
-      var slots = phaseA(true);
-      if (!slots.length) return { ok: true, action: 'remove', count: 0 };
-      var filtered = phaseB(slots, config.intervalSec || 60, config.badOnly, true);
-      return { ok: true, action: 'remove', count: filtered.remove.length };
-    }
-
-    var endSec = getVideoDurationSec();
-    if (endSec <= 0) return { ok: false };
-    var existing = getExistingTimesSet();
-
-    if (config.kind === 'silence') {
-      var analysis = await analyzeAudio({
-        tolerancePct: config.tolerancePct,
-        minSilenceMs: config.minSilenceMs,
-      });
-      if (!analysis.success) return { ok: false, info: analysis.info };
-      var picked = pickSilencesWithSpacing(analysis.segments, config.minGapSec);
-      var times = [];
-      for (var i = 0; i < picked.length; i++) {
-        if (picked[i] < endSec && !existing.has(picked[i])) times.push(picked[i]);
-      }
-      if (config.addEndpoints) addEndpoints(times, existing, endSec);
-      return { ok: true, action: 'place', count: times.length };
-    }
-
-    // insert
-    if (!(config.intervalSec > 0)) return { ok: false };
-    var startSec = config.startSec >= 0 ? config.startSec : 0;
-    var ic = 0;
-    for (var t = startSec; t < endSec; t += config.intervalSec) {
-      if (!existing.has(Math.round(t))) ic++;
-    }
-    return { ok: true, action: 'place', count: ic };
-  }
-
-  async function runInsert(config) {
-    var silenceMode = config.mode === 'silence';
-    var endpointsMode = config.mode === 'endpoints';
-    log('=== Starting ' + (silenceMode ? 'silence insert' : endpointsMode ? 'start/end insert' : 'insert') + ' (v' + VERSION + ') ===');
-    if (silenceMode) {
-      log('Config: place in silence, min gap=' + config.minGapSec + 's, sensitivity=' +
-        config.tolerancePct + '%, minSilence=' + config.minSilenceMs + 'ms' +
-        (config.addEndpoints ? ', + start & end' : ''));
-    } else if (endpointsMode) {
-      log('Config: add ad at start & end');
-    } else {
-      log('Config: every ' + config.intervalSec + 's, starting at ' + config.startSec + 's, dryRun=' + config.dryRun);
-    }
-
-    try {
-      var existingTimes = getExistingTimesSet();
-      log('Existing ad slots: ' + existingTimes.size);
-
-      var panel = document.querySelector(SEL.panel);
+      var panel = findActivePanel();
       if (!panel) {
-        log('Panel not found', 'error');
-        log('=== Complete ===');
+        setTimeout(resolve, timeoutMs);
         return;
       }
+      var settled = false;
+      var obs = null;
+      var timer = null;
 
-      var insertBtnEl = panel.querySelector(SEL.insertBtn);
-      if (!insertBtnEl) {
-        insertBtnEl = panel.querySelector('[test-id="insert-ad-slot"] button');
-      }
-      if (!insertBtnEl) {
-        var allBtns = panel.querySelectorAll('ytcp-button');
-        for (var b = 0; b < allBtns.length; b++) {
-          if (allBtns[b].textContent.indexOf('Insert') !== -1) {
-            insertBtnEl = allBtns[b];
-            break;
-          }
-        }
-      }
-      if (!insertBtnEl) {
-        log('Insert button not found', 'error');
-        log('=== Complete ===');
-        return;
+      function finish() {
+        if (settled) return;
+        settled = true;
+        if (obs) { try { obs.disconnect(); } catch (_) {} }
+        if (timer) clearTimeout(timer);
+        resolve();
       }
 
-      var endSec = config.durationSec || getVideoDurationSec();
-      if (endSec <= 0) {
-        log('Could not determine video duration', 'error');
-        log('=== Complete ===');
-        return;
-      }
-      log('Video duration: ' + formatTime(endSec));
+      obs = new MutationObserver(finish);
+      obs.observe(panel, { childList: true, subtree: true, attributes: true });
+      timer = setTimeout(finish, timeoutMs);
+    });
+  }
 
-      var timesToInsert = [];
-      if (silenceMode) {
-        var analysis = await analyzeAudio({
-          tolerancePct: config.tolerancePct,
-          minSilenceMs: config.minSilenceMs,
+  // ─── Versioned MAIN-World Bridge Client ──────────────────────
+
+  var reqSeq = 0;
+  var pendingRequests = new Map();
+
+  function onBridgeResponse(e) {
+    var msg;
+    try {
+      msg = typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail;
+    } catch (_) {
+      return;
+    }
+    if (!msg || msg.version !== PROTOCOL_VERSION || msg.sessionId !== SESSION_ID || !msg.requestId) return;
+    var entry = pendingRequests.get(msg.requestId);
+    if (!entry) return;
+    pendingRequests.delete(msg.requestId);
+    clearTimeout(entry.timer);
+    entry.resolve(msg);
+  }
+
+  document.addEventListener('ytadopt-response-v2', onBridgeResponse);
+
+  function callBridge(operation, payload, timeoutMs) {
+    var id = SESSION_ID + '_r' + (++reqSeq);
+    var limit = timeoutMs || 3500;
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () {
+        if (!pendingRequests.has(id)) return;
+        pendingRequests.delete(id);
+        resolve({ success: false, info: operation + ' timed out', data: null });
+      }, limit);
+
+      pendingRequests.set(id, { resolve: resolve, timer: timer });
+
+      var reqStr = JSON.stringify({
+        version: PROTOCOL_VERSION,
+        sessionId: SESSION_ID,
+        requestId: id,
+        operation: operation,
+        payload: payload || {},
+      });
+      document.dispatchEvent(new CustomEvent('ytadopt-request-v2', { detail: reqStr }));
+    });
+  }
+
+  function clearPendingBridgeRequests() {
+    pendingRequests.forEach(function (entry) {
+      clearTimeout(entry.timer);
+      entry.resolve({ success: false, info: 'Session reset', data: null });
+    });
+    pendingRequests.clear();
+  }
+
+  // ─── Cached Envelope & Snapshot Helpers ──────────────────────
+
+  var cachedEnvelope = null; // { key, rms, hopMs, windowMs, durationMs, sampleRate }
+  var activePanelRef = null;
+  var lastHref = location.href;
+
+  async function fetchSnapshot() {
+    var panel = findActivePanel();
+    if (!panel) return null;
+
+    var res = await callBridge('snapshot', {}, 2500);
+    if (res && res.success && res.data && res.data.panelFound) {
+      if (Array.isArray(res.data.renderData) || Array.isArray(res.data.adBreaks)) {
+        return Slots.normalizeSnapshot(res.data);
+      }
+      // Panel found via bridge, but neither model array exposed: use scoped DOM fallback.
+      return Slots.normalizeSnapshot({
+        durationMs: res.data.durationMs || 0,
+        domRows: readDomFallbackRows(panel),
+        domComplete: true,
+        shouldDisableAdBreaksEditor: !!res.data.shouldDisableAdBreaksEditor,
+      });
+    }
+
+    // Bridge unavailable fallback: read DOM rows directly.
+    return Slots.normalizeSnapshot({
+      durationMs: 0,
+      domRows: readDomFallbackRows(panel),
+      domComplete: true,
+    });
+  }
+
+  async function fetchEnvelope() {
+    var res = await callBridge('envelope', { windowMs: Audio.DEFAULT_WINDOW_MS, hopMs: Audio.DEFAULT_HOP_MS }, 8000);
+    if (!res || !res.success || !res.data || !res.data.b64) {
+      return { ok: false, reason: (res && res.info) || 'Audio waveform unavailable' };
+    }
+    var d = res.data;
+    if (cachedEnvelope && cachedEnvelope.key === d.key) {
+      return { ok: true, envelope: cachedEnvelope };
+    }
+    var rms = Audio.decodeRmsFromBase64(d.b64, d.maxRms, d.length);
+    cachedEnvelope = {
+      key: d.key,
+      rms: rms,
+      hopMs: d.hopMs,
+      windowMs: d.windowMs,
+      durationMs: d.durationMs,
+      sampleRate: d.sampleRate,
+    };
+    return { ok: true, envelope: cachedEnvelope };
+  }
+
+  // ─── Executor Wiring ─────────────────────────────────────────
+
+  var executor = Executor.createExecutor({
+    getSnapshot: fetchSnapshot,
+    seek: async function (ms) {
+      var res = await callBridge('seek', { ms: ms }, 3000);
+      return {
+        success: !!(res && res.success),
+        info: (res && res.info) || '',
+        playheadMs: res && res.data && Number.isFinite(res.data.playheadMs) ? res.data.playheadMs : null,
+      };
+    },
+    clickInsert: async function () {
+      var panel = findActivePanel();
+      var btn = findInsertButton(panel);
+      if (!btn) return false;
+      btn.click();
+      return true;
+    },
+    clickDelete: async function (slot) {
+      var panel = findActivePanel();
+      var btn = findManualRowDeleteBtn(panel, slot.timeMs);
+      if (!btn) return false;
+      try { btn.scrollIntoView({ block: 'center' }); } catch (_) {}
+      await new Promise(function (r) { setTimeout(r, 40); });
+      btn.click();
+      return true;
+    },
+    waitForDomChange: waitForPanelMutation,
+    isTabHidden: function () { return !!document.hidden; },
+    onLog: function (text, level) { log(text, level); },
+    onProgress: function (prog) {
+      safeSendMessage({ type: 'progress', progress: prog });
+    },
+  });
+
+  function resetEditorSession(reason) {
+    if (executor.getState().state !== 'idle') {
+      executor.stop();
+      log('Session changed (' + reason + '); stopped active run', 'warn');
+    }
+    cachedEnvelope = null;
+    executor.resetJournal();
+    clearPendingBridgeRequests();
+  }
+
+  // ─── Readiness Detection ─────────────────────────────────────
+
+  async function checkReadiness() {
+    var panel = findActivePanel();
+    var onMonetization = isOnMonetizationPage();
+    var runState = executor.getState();
+
+    if (!panel) {
+      return {
+        ready: false,
+        reason: onMonetization ? 'Options panel not found' : 'Open the mid-roll ad slots editor',
+        durationSec: 0,
+        runState: runState,
+        logs: logHistory.slice(),
+      };
+    }
+
+    var snap = await fetchSnapshot();
+    var slotCount = snap ? snap.slots.length : panel.querySelectorAll(SEL.row).length;
+    var durSec = snap && snap.durationMs > 0 ? snap.durationMs / 1000 : 0;
+
+    if (snap && snap.editorDisabled) {
+      return {
+        ready: false,
+        reason: 'Mid-roll editor is disabled for this video',
+        durationSec: durSec,
+        runState: runState,
+        logs: logHistory.slice(),
+      };
+    }
+
+    var contextStr = onMonetization ? '' : ' (upload dialog)';
+    var durNote = durSec > 0 ? (', ' + Slots.formatMs(durSec * 1000, false) + ' long') : ' (duration loading...)';
+    return {
+      ready: true,
+      reason: 'Ready (' + slotCount + ' ad slots' + durNote + ')' + contextStr,
+      durationSec: durSec,
+      runState: runState,
+      logs: logHistory.slice(),
+    };
+  }
+
+  var readinessDebounce = null;
+  function scheduleStatusBroadcast() {
+    clearTimeout(readinessDebounce);
+    readinessDebounce = setTimeout(function () {
+      var panel = findActivePanel();
+      if (panel !== activePanelRef) {
+        if (activePanelRef !== null) resetEditorSession('editor remounted');
+        activePanelRef = panel;
+      }
+      checkReadiness().then(function (state) {
+        safeSendMessage({
+          type: 'status',
+          ready: state.ready,
+          info: state.reason,
+          durationSec: state.durationSec,
+          runState: state.runState,
         });
-        if (!analysis.success) {
-          log('Audio analysis failed: ' + (analysis.info || 'unknown'), 'error');
+      }).catch(function () {});
+    }, 500);
+  }
+
+  var observer = new MutationObserver(scheduleStatusBroadcast);
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  var urlTimer = setInterval(function () {
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      resetEditorSession('navigation');
+      scheduleStatusBroadcast();
+    }
+  }, 1000);
+
+  function onVisibilityChange() {
+    if (document.hidden && executor.getState().state === 'running') {
+      executor.pause('Tab became hidden');
+    }
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  window.__midRollCleanup = function () {
+    try { observer.disconnect(); } catch (_) {}
+    try { clearInterval(urlTimer); } catch (_) {}
+    try { document.removeEventListener('ytadopt-response-v2', onBridgeResponse); } catch (_) {}
+    try { document.removeEventListener('visibilitychange', onVisibilityChange); } catch (_) {}
+    clearPendingBridgeRequests();
+  };
+
+  scheduleStatusBroadcast();
+
+  // ─── Planning & Execution Entry Points ───────────────────────
+
+  function summarizeSkipped(skipped) {
+    var autoConflicts = 0;
+    var existingConflicts = 0;
+    var outscored = 0;
+    for (var i = 0; i < skipped.length; i++) {
+      if (skipped[i].category === 'auto_conflict') autoConflicts++;
+      else if (skipped[i].category === 'existing_conflict') existingConflicts++;
+      else if (skipped[i].category === 'outscored') outscored++;
+    }
+    var parts = [];
+    if (autoConflicts > 0) parts.push(autoConflicts + ' auto');
+    if (existingConflicts > 0) parts.push(existingConflicts + ' existing');
+    if (outscored > 0) parts.push(outscored + ' weaker');
+    return parts.join(', ');
+  }
+
+  async function buildCurrentPlan(config) {
+    var snap = await fetchSnapshot();
+    if (!snap) return { ok: false, reason: 'Mid-roll editor panel not found' };
+    if (snap.editorDisabled) return { ok: false, reason: 'Mid-roll editor is disabled for this video' };
+
+    var strategy = (config && config.strategy) || 'quiet';
+    var analysis = null;
+    if (strategy === 'quiet') {
+      var envRes = await fetchEnvelope();
+      if (!envRes.ok) {
+        return { ok: false, strategy: 'quiet', reason: envRes.reason };
+      }
+      analysis = Audio.analyzeEnvelope(envRes.envelope, {
+        minSilenceMs: config.minSilenceMs || 750,
+      });
+      if (!analysis.ok) {
+        return {
+          ok: false,
+          strategy: 'quiet',
+          reason: analysis.reason === 'flat_zero_waveform' || analysis.reason === 'flat_constant_waveform'
+            ? 'Audio waveform has no dynamic range yet; use Intervals or wait for processing.'
+            : analysis.reason,
+        };
+      }
+    }
+
+    return Planner.buildPlan(snap, analysis, config);
+  }
+
+  async function handlePreview(config) {
+    var plan = await buildCurrentPlan(config);
+    if (!plan || !plan.ok) {
+      return { ok: false, reason: (plan && plan.reason) || 'Unable to compute preview' };
+    }
+    return {
+      ok: true,
+      strategy: plan.strategy,
+      revision: plan.revision,
+      additionsCount: plan.additions.length,
+      removalsCount: plan.removals.length,
+      existingCount: plan.existingCount,
+      skippedCount: plan.skipped.length,
+      skippedDetail: summarizeSkipped(plan.skipped),
+      stats: plan.stats,
+    };
+  }
+
+  async function handleApply(config) {
+    clearLogs();
+    log('=== Starting ' + (config.strategy || 'quiet') + ' run (v' + VERSION + ') ===');
+    try {
+      var plan = await buildCurrentPlan(config);
+      if (!plan || !plan.ok) {
+        log('Aborted: ' + ((plan && plan.reason) || 'Unable to build plan'), 'error');
+        log('=== Complete ===');
+        return;
+      }
+
+      if (plan.strategy === 'cleanup') {
+        log('Found ' + plan.stats.found + ' slots: keeping ' + plan.stats.keeping + ', removing ' + plan.stats.removing);
+        safeSendMessage({
+          type: 'summary',
+          found: plan.stats.found,
+          keeping: plan.stats.keeping,
+          deleting: plan.stats.removing,
+        });
+        if (!plan.removals.length) {
+          log('Nothing to remove; all slots pass filter.');
           log('=== Complete ===');
           return;
         }
-        log('Found ' + analysis.segments.length + ' silent segments');
-        var picked = pickSilencesWithSpacing(analysis.segments, config.minGapSec);
-        for (var si = 0; si < picked.length; si++) {
-          if (picked[si] < endSec && !existingTimes.has(picked[si])) timesToInsert.push(picked[si]);
-        }
-        if (config.addEndpoints) addEndpoints(timesToInsert, existingTimes, endSec);
-        timesToInsert.sort(function (a, b) { return a - b; });
-      } else if (endpointsMode) {
-        addEndpoints(timesToInsert, existingTimes, endSec);
+        var delRes = await executor.runDeletions(plan.removals, { pacingMs: config.pacingMs });
+        log('Removed ' + delRes.confirmed + '/' + delRes.total + ' slots.');
       } else {
-        for (var t = config.startSec; t < endSec; t += config.intervalSec) {
-          var rounded = Math.round(t);
-          if (!existingTimes.has(rounded)) {
-            timesToInsert.push(rounded);
-          }
+        log('Planned ' + plan.additions.length + ' additions (' + plan.existingCount + ' existing, ' + plan.skipped.length + ' skipped)');
+        if (!plan.additions.length) {
+          log('No new slots to add with current settings.');
+          log('=== Complete ===');
+          return;
         }
+        var insRes = await executor.runInsertions(plan, { pacingMs: config.pacingMs });
+        log('Added ' + insRes.confirmed + '/' + insRes.total + ' slots. Review and click Continue/Save in Studio.');
       }
-
-      if (timesToInsert.length === 0) {
-        log('No new slots to insert — all positions already have ad slots');
-        log('=== Complete ===');
-        return;
-      }
-
-      log('Will insert ' + timesToInsert.length + ' ad slots:');
-      for (var j = 0; j < timesToInsert.length; j++) {
-        log('  ' + secsToFramestamp(timesToInsert[j]) + ' (' + formatTime(timesToInsert[j]) + ')');
-      }
-
-      if (config.dryRun) {
-        log('DRY RUN — skipping actual insertion');
-        log('=== Complete ===');
-        return;
-      }
-
-      var inserted = 0;
-      for (var k = 0; k < timesToInsert.length; k++) {
-        if (isCancelled()) {
-          log('Stopped by user — inserted ' + inserted + ' of ' + timesToInsert.length, 'warn');
-          break;
-        }
-        var sec = timesToInsert[k];
-        var framestamp = secsToFramestamp(sec);
-
-        try {
-          var moveResult = await seekPlayhead(sec);
-          if (!moveResult.success) {
-            log('  ' + framestamp + ' — failed to seek: ' + (moveResult.info || 'unknown'), 'error');
-            continue;
-          }
-          var halfSpeed = Math.floor((config.speedMs || 250) / 2);
-          await sleep(halfSpeed);
-
-          var rowsBefore = panel.querySelectorAll(SEL.row).length;
-
-          var clickTarget = insertBtnEl.querySelector('button') || insertBtnEl;
-          clickTarget.click();
-          await sleep(halfSpeed);
-
-          var rowsAfter = panel.querySelectorAll(SEL.row);
-          if (rowsAfter.length <= rowsBefore) {
-            log('  ' + framestamp + ' — insert button did not create a new row', 'warn');
-            continue;
-          }
-
-          log('  ' + framestamp + ' — inserted');
-          inserted++;
-        } catch (err) {
-          log('  ' + framestamp + ' — error: ' + err.message, 'error');
-        }
-      }
-
-      log('Inserted ' + inserted + '/' + timesToInsert.length + ' ad slots');
     } catch (err) {
-      log('Unexpected error: ' + err.message, 'error');
+      log('Unexpected error: ' + ((err && err.message) || String(err)), 'error');
     }
-
     log('=== Complete ===');
+    safeSendMessage({ type: 'done', runState: executor.getState() });
   }
+
+  async function handleRevert(config) {
+    log('=== Reverting last run (v' + VERSION + ') ===');
+    try {
+      var revRes = await executor.revertLastRun({ pacingMs: (config && config.pacingMs) || 250 });
+      if (!revRes.ok) {
+        log('Revert skipped: ' + revRes.reason, 'warn');
+      } else {
+        log('Reverted ' + revRes.confirmed + '/' + revRes.total + ' slots.');
+      }
+    } catch (err) {
+      log('Revert error: ' + ((err && err.message) || String(err)), 'error');
+    }
+    log('=== Complete ===');
+    safeSendMessage({ type: 'done', runState: executor.getState() });
+  }
+
+  // ─── Message Listener ────────────────────────────────────────
+
+  chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
+    if (!msg || !msg.type) return;
+
+    if (msg.type === 'ping') {
+      sendResponse({ alive: true, version: VERSION });
+      return;
+    }
+    if (msg.type === 'checkReady') {
+      checkReadiness()
+        .then(function (res) { sendResponse(res); })
+        .catch(function () { sendResponse({ ready: false, reason: 'Status check failed' }); });
+      return true;
+    }
+    if (msg.type === 'preview') {
+      handlePreview(msg.config)
+        .then(function (res) { sendResponse(res); })
+        .catch(function (err) { sendResponse({ ok: false, reason: (err && err.message) || 'Preview failed' }); });
+      return true;
+    }
+    if (msg.type === 'apply') {
+      if (executor.getState().state !== 'idle') {
+        sendResponse({ started: false, reason: 'A run is already in progress' });
+        return;
+      }
+      sendResponse({ started: true });
+      handleApply(msg.config || {});
+      return true;
+    }
+    if (msg.type === 'pause') {
+      sendResponse({ ok: executor.pause('Paused by user'), runState: executor.getState() });
+      return;
+    }
+    if (msg.type === 'resume') {
+      sendResponse({ ok: executor.resume(), runState: executor.getState() });
+      return;
+    }
+    if (msg.type === 'stop') {
+      sendResponse({ ok: executor.stop(), runState: executor.getState() });
+      return;
+    }
+    if (msg.type === 'revert') {
+      if (executor.getState().state !== 'idle') {
+        sendResponse({ started: false, reason: 'Stop or finish the current run first' });
+        return;
+      }
+      if (!executor.getState().canRevert) {
+        sendResponse({ started: false, reason: 'Nothing to revert from this session' });
+        return;
+      }
+      sendResponse({ started: true });
+      handleRevert(msg.config || {});
+      return true;
+    }
+  });
 })();
