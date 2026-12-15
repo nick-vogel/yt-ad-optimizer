@@ -145,10 +145,20 @@
         (waveform.shadowRoot && waveform.shadowRoot.querySelector('canvas')) ||
         null;
     }
+    var filmstrip = queryInEditor(root, 'ytve-thumbnails, ytve-filmstrip, ytve-video-thumbnails, .thumbnails-container');
     var markers = queryInEditor(root, 'ytve-timeline-markers');
     var playheadEl = (markers && markers.playhead && markers.playhead.getBoundingClientRect ? markers.playhead : null) ||
       queryInEditor(root, 'ytve-playhead#playhead') ||
       queryInEditor(root, 'ytve-playhead');
+
+    // Read Studio's zoom slider (value > min means the timeline is zoomed in).
+    var isZoomed = null;
+    var zoomSlider = queryInEditor(root, 'tp-yt-paper-slider, paper-slider, ytve-zoom-slider tp-yt-paper-slider, input[type="range"]');
+    if (zoomSlider && Number.isFinite(Number(zoomSlider.value))) {
+      var zVal = Number(zoomSlider.value);
+      var zMin = Number.isFinite(Number(zoomSlider.min)) ? Number(zoomSlider.min) : 0;
+      isZoomed = zVal > zMin;
+    }
 
     function rectOf(el) {
       if (!el) return null;
@@ -164,7 +174,9 @@
       timeline: rectOf(timeline),
       waveform: rectOf(waveform),
       waveformCanvas: rectOf(wfCanvas),
+      filmstrip: rectOf(filmstrip),
       playheadCenterX: playheadCenterX,
+      isZoomed: isZoomed,
       isPlayheadHiddenLeft: !!(timeline && timeline.isPlayheadHiddenLeft),
       isPlayheadHiddenRight: !!(timeline && timeline.isPlayheadHiddenRight),
       timelineWidth: timeline && Number.isFinite(timeline.timelineWidth) ? timeline.timelineWidth : null,
