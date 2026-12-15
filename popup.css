@@ -580,7 +580,7 @@ input[aria-invalid="true"] {
 
 footer {
   border-top: 1px solid var(--border);
-  padding: 7px 0 9px;
+  padding: 6px 0 4px;
 }
 
 footer button {
@@ -592,19 +592,23 @@ footer .row {
   margin: 0 -6px;
 }
 
-.footer-right {
+.support-bar {
+  display: none;
+  justify-content: center;
+  padding: 2px 0 8px;
+}
+
+.popup:has(#offline:not([hidden]), #connected:not([hidden])) .support-bar {
   display: flex;
-  align-items: center;
-  gap: 2px;
 }
 
 .support-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 32px;
-  padding: 0 7px;
-  border-radius: 18px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 14px;
   font-size: 12px;
   font-weight: 500;
   color: var(--muted);
@@ -620,12 +624,6 @@ footer .row {
 .support-link svg {
   width: 13px;
   height: 13px;
-}
-
-.offline-footer {
-  display: flex;
-  justify-content: center;
-  margin-top: 2px;
 }
 
 #revert {
@@ -676,7 +674,7 @@ footer .row {
 }
 
 #offline {
-  padding: 14px 0 18px;
+  padding: 14px 0 10px;
   border-top: 1px solid var(--border);
   display: grid;
   gap: 10px;
