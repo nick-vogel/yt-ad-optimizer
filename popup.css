@@ -732,3 +732,8 @@ footer .row {
   gap: 9px;
   padding-block: 10px;
 }
+
+.popup:has(#queue:not([hidden])) #details {
+  gap: 7px;
+  padding-block: 6px;
+}
