@@ -50,4 +50,26 @@ describe('queue', () => {
     assert.equal(Queue.isQueueExpired(q, 1000 + 3600 * 1000), false);
     assert.equal(Queue.isQueueExpired(q, 1000 + 25 * 3600 * 1000), true);
   });
+
+  it('appends additional pages with deduplication and preserves progress', () => {
+    const page1 = Queue.createQueue([
+      { videoId: 'vid00001', title: 'One', durationSec: 600 },
+      { videoId: 'vid00002', title: 'Two', durationSec: 700 },
+    ], 1000);
+    const afterDone = Queue.advanceQueue(page1, 'done').queue;
+
+    const res = Queue.appendToQueue(afterDone, [
+      { videoId: 'vid00002', title: 'Two duplicate', durationSec: 700 },
+      { videoId: 'short999', title: 'Short', durationSec: 120 },
+      { videoId: 'vid00003', title: 'Three', durationSec: 900 },
+    ], 2000);
+
+    assert.equal(res.addedEligible, 1);
+    assert.equal(res.skippedShort, 1);
+    assert.equal(res.duplicates, 1);
+    assert.equal(res.queue.items.length, 4);
+    assert.equal(res.queue.items[0].status, 'done');
+    assert.equal(Queue.getCurrentItem(res.queue).videoId, 'vid00002');
+    assert.equal(Queue.getQueueSummary(res.queue).remaining, 2);
+  });
 });

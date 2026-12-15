@@ -240,6 +240,88 @@
     return { all: all, selected: selected };
   }
 
+  var collectingPages = false;
+  var collectStopRequested = false;
+  var lastQueueStatusNote = '';
+
+  function findNextPageButton() {
+    var btn = document.querySelector('ytcp-icon-button#navigate-after, #navigate-after, [aria-label*="Next page" i]');
+    if (!btn) return null;
+    var disabled = btn.disabled === true ||
+      btn.hasAttribute('disabled') ||
+      btn.getAttribute('aria-disabled') === 'true';
+    return disabled ? null : btn;
+  }
+
+  function contentPageSignature(rows) {
+    if (!rows || !rows.length) return '';
+    return rows.slice(0, 5).map(function (r) { return r.videoId; }).join(',') + '|' + rows.length;
+  }
+
+  async function waitForNextPageRows(prevSig, timeoutMs) {
+    var deadline = Date.now() + (timeoutMs || 8000);
+    while (Date.now() < deadline) {
+      if (collectStopRequested || !isOnContentListPage()) return null;
+      await new Promise(function (r) { setTimeout(r, 250); });
+      var rows = readContentListRows().all;
+      var sig = contentPageSignature(rows);
+      if (sig && sig !== prevSig) return rows;
+    }
+    return null;
+  }
+
+  async function collectAllContentPages() {
+    if (collectingPages || !isOnContentListPage()) return;
+    collectingPages = true;
+    collectStopRequested = false;
+    lastQueueStatusNote = '';
+
+    var pagesCollected = 0;
+    var queue = await new Promise(function (resolve) { loadGuidedQueue(resolve); });
+
+    try {
+      while (!collectStopRequested && isOnContentListPage()) {
+        var rows = readContentListRows().all;
+        var prevSig = contentPageSignature(rows);
+        var appended = Queue.appendToQueue(queue, rows);
+        queue = appended.queue;
+        pagesCollected++;
+
+        await new Promise(function (resolve) { saveGuidedQueue(queue, resolve); });
+
+        var sum = Queue.getQueueSummary(queue);
+        if (queueUI) {
+          queueUI.renderContentListLauncher({
+            collecting: true,
+            pagesCollected: pagesCollected,
+            queuedEligible: sum.remaining,
+          });
+        }
+
+        var nextBtn = findNextPageButton();
+        if (!nextBtn || collectStopRequested) break;
+
+        // Paced click on Studio's own Next page button (~1.2s between pages).
+        await new Promise(function (r) { setTimeout(r, 1200); });
+        if (collectStopRequested || !isOnContentListPage()) break;
+
+        var clickTarget = nextBtn.querySelector('button') || nextBtn;
+        clickTarget.click();
+
+        var nextRows = await waitForNextPageRows(prevSig, 8000);
+        if (!nextRows) break;
+      }
+
+      var finalSum = Queue.getQueueSummary(queue);
+      lastQueueStatusNote = 'Collected ' + finalSum.remaining + ' eligible videos across ' + pagesCollected +
+        (pagesCollected === 1 ? ' page.' : ' pages.');
+    } finally {
+      collectingPages = false;
+      collectStopRequested = false;
+      refreshGuidedQueueUI();
+    }
+  }
+
   var queueUI = (Queue && QueueUI) ? QueueUI.createQueueUI({
     onStartFromList: function (mode) {
       var rows = readContentListRows();
@@ -254,6 +336,25 @@
         location.href = Queue.monetizationAdsUrl(first.videoId);
       });
     },
+    onAddPage: function (mode) {
+      var rows = readContentListRows();
+      var source = mode === 'selected' ? rows.selected : rows.all;
+      loadGuidedQueue(function (existing) {
+        var res = Queue.appendToQueue(existing, source);
+        saveGuidedQueue(res.queue, function () {
+          lastQueueStatusNote = 'Added ' + res.addedEligible + ' eligible' +
+            (res.skippedShort ? (', skipped ' + res.skippedShort + ' <8m') : '') +
+            (res.duplicates ? (', ' + res.duplicates + ' already queued') : '') + '.';
+          refreshGuidedQueueUI();
+        });
+      });
+    },
+    onCollectAllPages: function () {
+      collectAllContentPages();
+    },
+    onStopCollect: function () {
+      collectStopRequested = true;
+    },
     onResumeQueue: function () {
       loadGuidedQueue(function (q) {
         var cur = Queue.getCurrentItem(q);
@@ -267,8 +368,10 @@
       advanceAndNavigate('skipped', reason);
     },
     onClear: function () {
+      collectStopRequested = true;
+      lastQueueStatusNote = '';
       saveGuidedQueue(null, function () {
-        if (queueUI) queueUI.hide();
+        refreshGuidedQueueUI();
       });
     },
   }) : null;
@@ -293,16 +396,21 @@
 
   function refreshGuidedQueueUI() {
     if (!queueUI || !Queue) return;
+    if (collectingPages) return;
     if (isOnContentListPage()) {
       var rows = readContentListRows();
       var eligibleVisible = rows.all.filter(function (v) {
         return v.durationSec === null || v.durationSec >= Queue.MIN_MIDROLL_DURATION_SEC;
       }).length;
       loadGuidedQueue(function (q) {
+        var sum = q ? Queue.getQueueSummary(q) : null;
         queueUI.renderContentListLauncher({
           selectedCount: rows.selected.length,
           eligibleVisibleCount: eligibleVisible,
           hasActiveQueue: !!(q && q.active),
+          queuedEligible: sum ? sum.remaining : 0,
+          hasNextPage: !!findNextPageButton(),
+          statusNote: lastQueueStatusNote,
         });
       });
       return;
