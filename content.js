@@ -41,10 +41,17 @@
   }
 
   function safeSendMessage(msg) {
+    if (!selfRuntimeValid()) return;
     try {
       var p = chrome.runtime.sendMessage(msg, function () { void chrome.runtime.lastError; });
       if (p && typeof p.catch === 'function') p.catch(function () {});
     } catch (_) {}
+  }
+
+  function ensureRuntimeAlive() {
+    if (selfRuntimeValid()) return true;
+    try { if (window.__midRollCleanup) window.__midRollCleanup(); } catch (_) {}
+    return false;
   }
 
   function log(text, level) {
@@ -68,7 +75,12 @@
   var settingsSaveTimer = null;
 
   function syncStorage() {
-    return (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) || null;
+    if (!ensureRuntimeAlive()) return null;
+    try {
+      return (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) || null;
+    } catch (_) {
+      return null;
+    }
   }
 
   function persistSettingsSoon() {
@@ -78,24 +90,33 @@
       if (!store) return;
       var payload = {};
       payload[SETTINGS_V2_KEY] = currentSettings;
-      store.set(payload, function () { void chrome.runtime.lastError; });
+      try {
+        store.set(payload, function () {
+          if (selfRuntimeValid()) void chrome.runtime.lastError;
+        });
+      } catch (_) {}
     }, 250);
   }
 
   function loadStoredSettings(cb) {
     var store = syncStorage();
     if (!store) { if (cb) cb(); return; }
-    store.get([SETTINGS_V2_KEY, LEGACY_SETTINGS_KEY], function (items) {
-      if (!chrome.runtime.lastError && items) {
-        if (items[SETTINGS_V2_KEY]) {
-          currentSettings = Object.assign({}, Planner.DEFAULT_SETTINGS, items[SETTINGS_V2_KEY]);
-        } else if (items[LEGACY_SETTINGS_KEY]) {
-          currentSettings = Planner.migrateLegacySettings(items[LEGACY_SETTINGS_KEY]);
-          persistSettingsSoon();
+    try {
+      store.get([SETTINGS_V2_KEY, LEGACY_SETTINGS_KEY], function (items) {
+        if (!selfRuntimeValid()) return;
+        if (!chrome.runtime.lastError && items) {
+          if (items[SETTINGS_V2_KEY]) {
+            currentSettings = Object.assign({}, Planner.DEFAULT_SETTINGS, items[SETTINGS_V2_KEY]);
+          } else if (items[LEGACY_SETTINGS_KEY]) {
+            currentSettings = Planner.migrateLegacySettings(items[LEGACY_SETTINGS_KEY]);
+            persistSettingsSoon();
+          }
         }
-      }
+        if (cb) cb();
+      });
+    } catch (_) {
       if (cb) cb();
-    });
+    }
   }
 
   function configFromSettings(s, strategyOverride) {
@@ -162,38 +183,60 @@
   }
 
   function localStorageArea() {
-    return (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) || null;
+    if (!ensureRuntimeAlive()) return null;
+    try {
+      return (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) || null;
+    } catch (_) {
+      return null;
+    }
   }
 
   function loadGuidedQueue(cb) {
     var store = localStorageArea();
     if (!store || !Queue) { cb(null); return; }
-    store.get(Queue.QUEUE_STORAGE_KEY, function (items) {
-      if (chrome.runtime.lastError || !items) { cb(null); return; }
-      var q = items[Queue.QUEUE_STORAGE_KEY];
-      if (!q || Queue.isQueueExpired(q)) { cb(null); return; }
-      cb(q);
-    });
+    try {
+      store.get(Queue.QUEUE_STORAGE_KEY, function (items) {
+        if (!selfRuntimeValid()) return;
+        if (chrome.runtime.lastError || !items) { cb(null); return; }
+        var q = items[Queue.QUEUE_STORAGE_KEY];
+        if (!q || Queue.isQueueExpired(q)) { cb(null); return; }
+        cb(q);
+      });
+    } catch (_) {
+      cb(null);
+    }
   }
 
   function saveGuidedQueue(q, cb) {
     var store = localStorageArea();
     if (!store || !Queue) { if (cb) cb(); return; }
-    if (!q || !q.active) {
-      store.remove(Queue.QUEUE_STORAGE_KEY, function () { void chrome.runtime.lastError; if (cb) cb(); });
-      return;
+    try {
+      if (!q || !q.active) {
+        store.remove(Queue.QUEUE_STORAGE_KEY, function () {
+          if (selfRuntimeValid()) void chrome.runtime.lastError;
+          if (cb) cb();
+        });
+        return;
+      }
+      var payload = {};
+      payload[Queue.QUEUE_STORAGE_KEY] = q;
+      store.set(payload, function () {
+        if (selfRuntimeValid()) void chrome.runtime.lastError;
+        if (cb) cb();
+      });
+    } catch (_) {
+      if (cb) cb();
     }
-    var payload = {};
-    payload[Queue.QUEUE_STORAGE_KEY] = q;
-    store.set(payload, function () { void chrome.runtime.lastError; if (cb) cb(); });
   }
 
   function readContentListRows() {
+    if (!Queue) return { all: [], selected: [] };
     var rowEls = document.querySelectorAll('ytcp-video-row');
     var all = [];
     var selected = [];
     for (var i = 0; i < rowEls.length; i++) {
       var row = rowEls[i];
+      if (!row || typeof row.querySelector !== 'function') continue;
       var link = row.querySelector('a[href*="/video/"]');
       if (!link) continue;
       var videoId = Queue.extractVideoIdFromHref(link.getAttribute('href') || link.href);
@@ -208,8 +251,8 @@
       var cb = row.querySelector('ytcp-checkbox-lit, [role="checkbox"], input[type="checkbox"]');
       var isChecked = !!(cb && (
         cb.checked === true ||
-        cb.hasAttribute('checked') ||
-        cb.getAttribute('aria-checked') === 'true'
+        (typeof cb.hasAttribute === 'function' && cb.hasAttribute('checked')) ||
+        (typeof cb.getAttribute === 'function' && cb.getAttribute('aria-checked') === 'true')
       ));
 
       var item = { videoId: videoId, title: title, durationSec: durationSec };
@@ -829,8 +872,10 @@
 
   var readinessDebounce = null;
   function scheduleStatusBroadcast() {
+    if (!ensureRuntimeAlive()) return;
     clearTimeout(readinessDebounce);
     readinessDebounce = setTimeout(function () {
+      if (!ensureRuntimeAlive()) return;
       var panel = findActivePanel();
       if (panel !== activePanelRef) {
         if (activePanelRef !== null) resetEditorSession('editor remounted');
@@ -844,6 +889,7 @@
       }
       refreshGuidedQueueUI();
       checkReadiness().then(function (state) {
+        if (!selfRuntimeValid()) return;
         safeSendMessage({
           type: 'status',
           ready: state.ready,
@@ -859,6 +905,7 @@
   observer.observe(document.body, { childList: true, subtree: true });
 
   var urlTimer = setInterval(function () {
+    if (!ensureRuntimeAlive()) return;
     if (location.href !== lastHref) {
       lastHref = location.href;
       resetEditorSession('navigation');
@@ -867,6 +914,7 @@
   }, 1000);
 
   function onVisibilityChange() {
+    if (!ensureRuntimeAlive()) return;
     if (document.hidden && executor.getState().state === 'running') {
       executor.pause('Tab became hidden');
     }
@@ -875,10 +923,14 @@
 
   var geoTickTimer = null;
   function onViewportShift(ev) {
+    if (!ensureRuntimeAlive()) return;
     // Ignore interactions inside our own embedded UI so typing/clicking inputs never triggers overlay redraws.
     if (ev && ev.target && ev.target.id === 'midroll-mgr-studio-host') return;
     clearTimeout(geoTickTimer);
-    geoTickTimer = setTimeout(function () { refreshOverlayOnly().catch(function () {}); }, 75);
+    geoTickTimer = setTimeout(function () {
+      if (!ensureRuntimeAlive()) return;
+      refreshOverlayOnly().catch(function () {});
+    }, 75);
   }
   window.addEventListener('resize', onViewportShift);
   window.addEventListener('scroll', onViewportShift, true);
