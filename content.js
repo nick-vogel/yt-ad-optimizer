@@ -106,8 +106,7 @@
       if (s.cleanupMode === 'heal') {
         return {
           strategy: 'heal',
-          minGapSec: s.cleanupMinGapSec || 30,
-          minSilenceMs: s.quietMinSilenceMs || 500,
+          minSilenceMs: Math.min(s.quietMinSilenceMs || 500, 400),
           sponsorStartSec: s.sponsorStartSec,
           sponsorEndSec: s.sponsorEndSec,
           sponsorBufferSec: s.sponsorBufferSec != null ? s.sponsorBufferSec : 35,
@@ -124,8 +123,7 @@
     if (st === 'heal') {
       return {
         strategy: 'heal',
-        minGapSec: s.cleanupMinGapSec || 30,
-        minSilenceMs: s.quietMinSilenceMs || 500,
+        minSilenceMs: Math.min(s.quietMinSilenceMs || 500, 400),
         sponsorStartSec: s.sponsorStartSec,
         sponsorEndSec: s.sponsorEndSec,
         sponsorBufferSec: s.sponsorBufferSec != null ? s.sponsorBufferSec : 35,
@@ -786,7 +784,9 @@
   document.addEventListener('visibilitychange', onVisibilityChange);
 
   var geoTickTimer = null;
-  function onViewportShift() {
+  function onViewportShift(ev) {
+    // Ignore interactions inside our own embedded UI so typing/clicking inputs never triggers overlay redraws.
+    if (ev && ev.target && ev.target.id === 'midroll-mgr-studio-host') return;
     clearTimeout(geoTickTimer);
     geoTickTimer = setTimeout(function () { refreshOverlayOnly().catch(function () {}); }, 75);
   }

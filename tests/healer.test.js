@@ -85,4 +85,27 @@ describe('healer', () => {
     assert.equal(plan.moves[0].fromMs, 180000);
     assert.equal(plan.unhealable.length, 2);
   });
+
+  it('heals densely packed 15s flagged slots without being blocked by 60s cleanup spacing', () => {
+    const durationMs = 180000;
+    const analysis = buildMockAnalysis(durationMs, [
+      { startMs: 17200, endMs: 18200 },
+      { startMs: 32400, endMs: 33400 },
+      { startMs: 47200, endMs: 48200 },
+    ]);
+
+    const snapshot = Slots.normalizeSnapshot({
+      durationMs,
+      renderData: [
+        { placementTimeMs: 15000, type: 'manual', manualMidrollQualityDisplayType: 'warning' },
+        { placementTimeMs: 30000, type: 'manual', manualMidrollQualityDisplayType: 'warning' },
+        { placementTimeMs: 45000, type: 'manual', manualMidrollQualityDisplayType: 'warning' },
+      ],
+    });
+
+    const plan = Healer.planHealFlaggedSlots(snapshot, analysis, {});
+    assert.equal(plan.ok, true);
+    assert.equal(plan.moves.length, 3);
+    assert.equal(plan.unhealable.length, 0);
+  });
 });
