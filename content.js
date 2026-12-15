@@ -39,7 +39,10 @@
   }
 
   function safeSendMessage(msg) {
-    try { chrome.runtime.sendMessage(msg); } catch (_) {}
+    try {
+      var p = chrome.runtime.sendMessage(msg, function () { void chrome.runtime.lastError; });
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (_) {}
   }
 
   function log(text, level) {
