@@ -139,14 +139,21 @@
     var root = findEditorRoot(panel);
     var timeline = queryInEditor(root, 'ytve-timeline');
     var waveform = queryInEditor(root, 'ytve-audio-waveform');
+    var playheadEl = queryInEditor(root, 'ytve-playhead#playhead') || queryInEditor(root, 'ytve-playhead');
     function rectOf(el) {
       if (!el) return null;
       var r = el.getBoundingClientRect();
       return { x: r.x, y: r.y, width: r.width, height: r.height };
     }
+    var playheadRect = rectOf(playheadEl);
+    var playheadCenterX = playheadRect && playheadRect.width > 0
+      ? (playheadRect.x + playheadRect.width / 2)
+      : (playheadRect ? playheadRect.x : null);
+
     return {
       timeline: rectOf(timeline),
       waveform: rectOf(waveform),
+      playheadCenterX: playheadCenterX,
       timelineWidth: timeline && Number.isFinite(timeline.timelineWidth) ? timeline.timelineWidth : null,
       videoDurationMs: timeline && Number.isFinite(timeline.videoDurationMs) ? timeline.videoDurationMs : getScopedDurationMs(panel),
       playheadPositionMs: timeline && Number.isFinite(timeline.playheadPositionMs) ? timeline.playheadPositionMs : null,

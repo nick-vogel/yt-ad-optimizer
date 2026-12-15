@@ -1,6 +1,6 @@
-# Privacy Policy — Mid-Roll Manager
+# Privacy Policy: Mid-Roll Manager
 
-**Last updated:** 2026-11-16
+**Last updated:** 2026-12-15
 
 ## Data Collection
 
@@ -10,18 +10,19 @@ Mid-Roll Manager does **not** collect, transmit, or share any user data. Specifi
 - **No browsing history** is tracked or recorded
 - **No analytics or telemetry** data is sent to any server
 - **No cookies** are set by this extension
-- **Only your popup settings are stored.** The extension saves the numbers and checkboxes you set in its popup (intervals, start time, speed, silence options) so they are still there the next time you open it. These settings are kept in your browser's extension storage. If you turn on your browser's own sync, the browser copies them to your other signed-in browsers. The extension never sends them anywhere itself.
-- **No network requests** are made by this extension — it operates entirely within the browser tab
+- **Only your extension preferences are stored.** The extension saves your placement preferences (strategy, presets, spacing, endpoints, and pacing) in browser extension storage so they persist across visits. If your browser's built-in sync is enabled, the browser syncs those preferences across your signed-in devices. The extension never sends them anywhere itself.
+- **No network requests** are made by this extension. All audio waveform analysis, planning, and preview rendering run locally in memory inside your active Studio tab and are discarded when you leave the editor.
 
 ## How It Works
 
-The extension reads and manipulates DOM elements on the Studio monetization editor page to insert or remove mid-roll ad slot entries. All operations happen locally in your browser. No data leaves your machine.
+The extension reads Studio's in-page ad-break editor state and audio waveform data locally to preview and place mid-roll ad slot entries through Studio's own UI controls. All operations happen locally in your browser. No data leaves your machine.
 
 ## Permissions Used
 
-- **activeTab**: Allows the extension to interact with the currently active tab when you click the extension icon.
-- **storage**: Saves your popup settings in your browser so you do not have to set them again each time.
-- **host_permissions (studio.youtube.com)**: Required for the content script to run on the Studio monetization editor page.
+- **activeTab**: Allows the toolbar popup to communicate with the active tab when you click the extension icon.
+- **scripting**: Re-injects the content script if a Studio tab was already open when the extension was installed or reloaded.
+- **storage**: Saves your preferences locally (or via browser sync) between uses.
+- **host_permissions (`https://studio.youtube.com/*`)**: Required to mount the embedded controls and live timeline preview inside the YouTube Studio mid-roll editor.
 
 These are the minimum permissions necessary for the extension to function. No broader access is requested.
 

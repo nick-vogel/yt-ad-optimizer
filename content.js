@@ -18,11 +18,15 @@
   var Audio = window.MidRollAudio;
   var Planner = window.MidRollPlanner;
   var Executor = window.MidRollExecutor;
+  var TimelineOverlay = window.MidRollTimelineOverlay;
+  var StudioUI = window.MidRollStudioUI;
 
   var PREFIX = '[MidRollMgr]';
   var PROTOCOL_VERSION = 2;
+  var SETTINGS_V2_KEY = 'settingsV2';
+  var LEGACY_SETTINGS_KEY = 'settings';
   var VERSION = (function () {
-    try { return chrome.runtime.getManifest().version; } catch (_) { return '2.0.0'; }
+    try { return chrome.runtime.getManifest().version; } catch (_) { return '2.2.0'; }
   })();
 
   var SESSION_ID = 's_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
@@ -51,6 +55,75 @@
 
   function clearLogs() {
     logHistory = [];
+  }
+
+  // ─── Settings Sync (shared with popup) ───────────────────────
+
+  var currentSettings = Object.assign({}, Planner.DEFAULT_SETTINGS);
+  var settingsSaveTimer = null;
+
+  function syncStorage() {
+    return (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) || null;
+  }
+
+  function persistSettingsSoon() {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = setTimeout(function () {
+      var store = syncStorage();
+      if (!store) return;
+      var payload = {};
+      payload[SETTINGS_V2_KEY] = currentSettings;
+      store.set(payload, function () { void chrome.runtime.lastError; });
+    }, 250);
+  }
+
+  function loadStoredSettings(cb) {
+    var store = syncStorage();
+    if (!store) { if (cb) cb(); return; }
+    store.get([SETTINGS_V2_KEY, LEGACY_SETTINGS_KEY], function (items) {
+      if (!chrome.runtime.lastError && items) {
+        if (items[SETTINGS_V2_KEY]) {
+          currentSettings = Object.assign({}, Planner.DEFAULT_SETTINGS, items[SETTINGS_V2_KEY]);
+        } else if (items[LEGACY_SETTINGS_KEY]) {
+          currentSettings = Planner.migrateLegacySettings(items[LEGACY_SETTINGS_KEY]);
+          persistSettingsSoon();
+        }
+      }
+      if (cb) cb();
+    });
+  }
+
+  function configFromSettings(s, strategyOverride) {
+    var st = strategyOverride || s.strategy || 'quiet';
+    if (st === 'cleanup') {
+      return {
+        strategy: 'cleanup',
+        flaggedOnly: !!s.cleanupFlaggedOnly,
+        minGapSec: s.cleanupMinGapSec || 60,
+        pacingMs: s.pacingMs || 250,
+      };
+    }
+    if (st === 'interval') {
+      return {
+        strategy: 'interval',
+        intervalSec: s.intervalSec || 60,
+        startSec: Number.isFinite(s.intervalStartSec) ? s.intervalStartSec : 60,
+        avoidExisting: !!s.intervalAvoidExisting,
+        addEndpoints: !!s.intervalAddEndpoints,
+        pacingMs: s.pacingMs || 250,
+      };
+    }
+    if (st === 'endpoints') {
+      return { strategy: 'endpoints', pacingMs: s.pacingMs || 250 };
+    }
+    return {
+      strategy: 'quiet',
+      minGapSec: s.quietMinGapSec || 300,
+      minSilenceMs: s.quietMinSilenceMs || 750,
+      addEndpoints: !!s.quietAddEndpoints,
+      avoidExisting: true,
+      pacingMs: s.pacingMs || 250,
+    };
   }
 
   // ─── Scoped Studio DOM Helpers ───────────────────────────────
@@ -118,7 +191,6 @@
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
       if (!row.isConnected) continue;
-      // Only consider rows that actually expose a delete button (manual slots).
       var delBtn = row.querySelector(SEL.rowDeleteBtn);
       if (!delBtn) continue;
       var tsInput = row.querySelector(SEL.rowTimestampInput);
@@ -212,9 +284,12 @@
     pendingRequests.clear();
   }
 
-  // ─── Cached Envelope & Snapshot Helpers ──────────────────────
+  // ─── Cached Envelope, Analysis & Snapshot Helpers ────────────
 
-  var cachedEnvelope = null; // { key, rms, hopMs, windowMs, durationMs, sampleRate }
+  var cachedEnvelope = null;
+  var lastSnapshot = null;
+  var lastAnalysis = null;
+  var lastPlan = null;
   var activePanelRef = null;
   var lastHref = location.href;
 
@@ -227,7 +302,6 @@
       if (Array.isArray(res.data.renderData) || Array.isArray(res.data.adBreaks)) {
         return Slots.normalizeSnapshot(res.data);
       }
-      // Panel found via bridge, but neither model array exposed: use scoped DOM fallback.
       return Slots.normalizeSnapshot({
         durationMs: res.data.durationMs || 0,
         domRows: readDomFallbackRows(panel),
@@ -236,7 +310,6 @@
       });
     }
 
-    // Bridge unavailable fallback: read DOM rows directly.
     return Slots.normalizeSnapshot({
       durationMs: 0,
       domRows: readDomFallbackRows(panel),
@@ -263,6 +336,120 @@
       sampleRate: d.sampleRate,
     };
     return { ok: true, envelope: cachedEnvelope };
+  }
+
+  // ─── Embedded Studio UI & Live Timeline Overlay ──────────────
+
+  var timelineOverlay = TimelineOverlay ? TimelineOverlay.createTimelineOverlay({
+    onSelectMarker: function (marker) {
+      if (studioUI) studioUI.selectMarkerFromOverlay(marker);
+    },
+    onAlignmentChange: function (status) {
+      if (studioUI) studioUI.updateState({ overlayStatus: status });
+    },
+  }) : null;
+
+  var studioUI = StudioUI ? StudioUI.createStudioUI({
+    onSettingsChange: function (nextSettings) {
+      currentSettings = Object.assign({}, currentSettings, nextSettings);
+      persistSettingsSoon();
+      scheduleEmbeddedRefresh(120);
+    },
+    onSelectionChange: function () {
+      refreshOverlayOnly();
+    },
+    onSeek: function (ms) {
+      callBridge('seek', { ms: ms }, 2500).then(function () {
+        refreshOverlayOnly();
+      });
+    },
+    onApply: function (opts) {
+      var cfg = configFromSettings(currentSettings);
+      cfg.excludedKeys = (opts && opts.excludedKeys) || [];
+      handleApply(cfg);
+    },
+    onPause: function () { executor.pause('Paused by user'); },
+    onResume: function () { executor.resume(); },
+    onStop: function () { executor.stop(); },
+    onRevert: function () { handleRevert(configFromSettings(currentSettings)); },
+  }) : null;
+
+  var embeddedRefreshSeq = 0;
+  var embeddedRefreshTimer = null;
+
+  async function refreshOverlayOnly() {
+    if (!timelineOverlay) return;
+    var panel = findActivePanel();
+    if (!panel || !lastPlan || !lastSnapshot || lastSnapshot.editorDisabled) {
+      timelineOverlay.hide('inactive');
+      return;
+    }
+    var geoRes = await callBridge('geometry', {}, 1500);
+    if (!geoRes || !geoRes.success || !geoRes.data) {
+      timelineOverlay.hide('no_geometry');
+      return;
+    }
+    var strategy = currentSettings.strategy || 'quiet';
+    var minGapMs = strategy === 'quiet'
+      ? (currentSettings.quietMinGapSec || 300) * 1000
+      : (strategy === 'interval' && currentSettings.intervalAvoidExisting ? (currentSettings.intervalSec || 60) * 1000 : 0);
+
+    timelineOverlay.update({
+      visible: true,
+      isDark: studioUI ? studioUI.isDarkTheme() : true,
+      geometry: geoRes.data,
+      plan: lastPlan,
+      analysis: lastAnalysis,
+      existingSlots: lastSnapshot.slots || [],
+      excludedKeys: studioUI ? studioUI.getExcludedKeys() : new Set(),
+      selectedKey: studioUI ? studioUI.getSelectedKey() : null,
+      minGapMs: minGapMs,
+      showExclusions: strategy === 'quiet' || (strategy === 'interval' && !!currentSettings.intervalAvoidExisting),
+    });
+  }
+
+  async function refreshEmbeddedSurface() {
+    var panel = findActivePanel();
+    if (!panel) {
+      if (studioUI) studioUI.unmount();
+      if (timelineOverlay) timelineOverlay.hide('no_panel');
+      return;
+    }
+    if (studioUI) {
+      studioUI.mount(panel);
+      studioUI.updateState({
+        settings: currentSettings,
+        runState: executor.getState(),
+      });
+    }
+
+    var seq = ++embeddedRefreshSeq;
+    var cfg = configFromSettings(currentSettings);
+    var built = await buildCurrentPlanDetailed(cfg);
+    if (seq !== embeddedRefreshSeq) return;
+
+    lastSnapshot = built.snapshot || null;
+    lastAnalysis = built.analysis || null;
+    lastPlan = built.plan || null;
+
+    if (studioUI) {
+      studioUI.updateState({
+        settings: currentSettings,
+        snapshot: lastSnapshot,
+        analysis: lastAnalysis,
+        plan: lastPlan,
+        errorText: built.plan && !built.plan.ok ? built.plan.reason : null,
+        runState: executor.getState(),
+      });
+    }
+    await refreshOverlayOnly();
+  }
+
+  function scheduleEmbeddedRefresh(delayMs) {
+    clearTimeout(embeddedRefreshTimer);
+    embeddedRefreshTimer = setTimeout(function () {
+      refreshEmbeddedSurface().catch(function () {});
+    }, delayMs || 250);
   }
 
   // ─── Executor Wiring ─────────────────────────────────────────
@@ -297,6 +484,7 @@
     isTabHidden: function () { return !!document.hidden; },
     onLog: function (text, level) { log(text, level); },
     onProgress: function (prog) {
+      if (studioUI) studioUI.updateState({ runState: prog });
       safeSendMessage({ type: 'progress', progress: prog });
     },
   });
@@ -307,11 +495,16 @@
       log('Session changed (' + reason + '); stopped active run', 'warn');
     }
     cachedEnvelope = null;
+    lastSnapshot = null;
+    lastAnalysis = null;
+    lastPlan = null;
     executor.resetJournal();
     clearPendingBridgeRequests();
+    if (timelineOverlay) timelineOverlay.hide(reason);
+    if (studioUI) studioUI.unmount();
   }
 
-  // ─── Readiness Detection ─────────────────────────────────────
+  // ─── Readiness Detection & Watchers ──────────────────────────
 
   async function checkReadiness() {
     var panel = findActivePanel();
@@ -362,6 +555,12 @@
         if (activePanelRef !== null) resetEditorSession('editor remounted');
         activePanelRef = panel;
       }
+      if (panel) {
+        if (executor.getState().state === 'idle') scheduleEmbeddedRefresh(180);
+      } else {
+        if (studioUI) studioUI.unmount();
+        if (timelineOverlay) timelineOverlay.hide('no_panel');
+      }
       checkReadiness().then(function (state) {
         safeSendMessage({
           type: 'status',
@@ -371,7 +570,7 @@
           runState: state.runState,
         });
       }).catch(function () {});
-    }, 500);
+    }, 450);
   }
 
   var observer = new MutationObserver(scheduleStatusBroadcast);
@@ -392,15 +591,44 @@
   }
   document.addEventListener('visibilitychange', onVisibilityChange);
 
+  var geoTickTimer = null;
+  function onViewportShift() {
+    clearTimeout(geoTickTimer);
+    geoTickTimer = setTimeout(function () { refreshOverlayOnly().catch(function () {}); }, 80);
+  }
+  window.addEventListener('resize', onViewportShift);
+  window.addEventListener('scroll', onViewportShift, true);
+
+  function onStorageChanged(changes, area) {
+    if (area !== 'sync' || !changes[SETTINGS_V2_KEY]) return;
+    var next = changes[SETTINGS_V2_KEY].newValue;
+    if (!next || typeof next !== 'object') return;
+    currentSettings = Object.assign({}, Planner.DEFAULT_SETTINGS, next);
+    if (studioUI) studioUI.updateState({ settings: currentSettings });
+    if (executor.getState().state === 'idle') scheduleEmbeddedRefresh(150);
+  }
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener(onStorageChanged);
+  }
+
   window.__midRollCleanup = function () {
     try { observer.disconnect(); } catch (_) {}
     try { clearInterval(urlTimer); } catch (_) {}
     try { document.removeEventListener('ytadopt-response-v2', onBridgeResponse); } catch (_) {}
     try { document.removeEventListener('visibilitychange', onVisibilityChange); } catch (_) {}
+    try { window.removeEventListener('resize', onViewportShift); } catch (_) {}
+    try { window.removeEventListener('scroll', onViewportShift, true); } catch (_) {}
+    try {
+      if (chrome.storage && chrome.storage.onChanged) chrome.storage.onChanged.removeListener(onStorageChanged);
+    } catch (_) {}
+    if (studioUI) studioUI.unmount();
+    if (timelineOverlay) timelineOverlay.destroy();
     clearPendingBridgeRequests();
   };
 
-  scheduleStatusBroadcast();
+  loadStoredSettings(function () {
+    scheduleStatusBroadcast();
+  });
 
   // ─── Planning & Execution Entry Points ───────────────────────
 
@@ -420,37 +648,43 @@
     return parts.join(', ');
   }
 
-  async function buildCurrentPlan(config) {
+  async function buildCurrentPlanDetailed(config) {
     var snap = await fetchSnapshot();
-    if (!snap) return { ok: false, reason: 'Mid-roll editor panel not found' };
-    if (snap.editorDisabled) return { ok: false, reason: 'Mid-roll editor is disabled for this video' };
+    if (!snap) return { snapshot: null, analysis: null, plan: { ok: false, reason: 'Mid-roll editor panel not found' } };
+    if (snap.editorDisabled) return { snapshot: snap, analysis: null, plan: { ok: false, reason: 'Mid-roll editor is disabled for this video' } };
 
     var strategy = (config && config.strategy) || 'quiet';
     var analysis = null;
     if (strategy === 'quiet') {
       var envRes = await fetchEnvelope();
       if (!envRes.ok) {
-        return { ok: false, strategy: 'quiet', reason: envRes.reason };
+        return { snapshot: snap, analysis: null, plan: { ok: false, strategy: 'quiet', reason: envRes.reason } };
       }
       analysis = Audio.analyzeEnvelope(envRes.envelope, {
         minSilenceMs: config.minSilenceMs || 750,
       });
       if (!analysis.ok) {
         return {
-          ok: false,
-          strategy: 'quiet',
-          reason: analysis.reason === 'flat_zero_waveform' || analysis.reason === 'flat_constant_waveform'
-            ? 'Audio waveform has no dynamic range yet; use Intervals or wait for processing.'
-            : analysis.reason,
+          snapshot: snap,
+          analysis: analysis,
+          plan: {
+            ok: false,
+            strategy: 'quiet',
+            reason: analysis.reason === 'flat_zero_waveform' || analysis.reason === 'flat_constant_waveform'
+              ? 'Audio waveform has no dynamic range yet; use Intervals or wait for processing.'
+              : analysis.reason,
+          },
         };
       }
     }
 
-    return Planner.buildPlan(snap, analysis, config);
+    var plan = Planner.buildPlan(snap, analysis, config);
+    return { snapshot: snap, analysis: analysis, plan: plan };
   }
 
   async function handlePreview(config) {
-    var plan = await buildCurrentPlan(config);
+    var built = await buildCurrentPlanDetailed(config);
+    var plan = built.plan;
     if (!plan || !plan.ok) {
       return { ok: false, reason: (plan && plan.reason) || 'Unable to compute preview' };
     }
@@ -471,36 +705,42 @@
     clearLogs();
     log('=== Starting ' + (config.strategy || 'quiet') + ' run (v' + VERSION + ') ===');
     try {
-      var plan = await buildCurrentPlan(config);
+      var built = await buildCurrentPlanDetailed(config);
+      var plan = built.plan;
       if (!plan || !plan.ok) {
         log('Aborted: ' + ((plan && plan.reason) || 'Unable to build plan'), 'error');
         log('=== Complete ===');
         return;
       }
 
+      var excl = new Set(Array.isArray(config.excludedKeys) ? config.excludedKeys : []);
+
       if (plan.strategy === 'cleanup') {
-        log('Found ' + plan.stats.found + ' slots: keeping ' + plan.stats.keeping + ', removing ' + plan.stats.removing);
+        var filteredRemovals = plan.removals.filter(function (r) { return !excl.has('rem:' + r.timeMs); });
+        log('Found ' + plan.stats.found + ' slots: keeping ' + (plan.stats.found - filteredRemovals.length) + ', removing ' + filteredRemovals.length);
         safeSendMessage({
           type: 'summary',
           found: plan.stats.found,
-          keeping: plan.stats.keeping,
-          deleting: plan.stats.removing,
+          keeping: plan.stats.found - filteredRemovals.length,
+          deleting: filteredRemovals.length,
         });
-        if (!plan.removals.length) {
+        if (!filteredRemovals.length) {
           log('Nothing to remove; all slots pass filter.');
           log('=== Complete ===');
           return;
         }
-        var delRes = await executor.runDeletions(plan.removals, { pacingMs: config.pacingMs });
+        var delRes = await executor.runDeletions(filteredRemovals, { pacingMs: config.pacingMs });
         log('Removed ' + delRes.confirmed + '/' + delRes.total + ' slots.');
       } else {
-        log('Planned ' + plan.additions.length + ' additions (' + plan.existingCount + ' existing, ' + plan.skipped.length + ' skipped)');
-        if (!plan.additions.length) {
+        var filteredAdditions = plan.additions.filter(function (a) { return !excl.has('add:' + a.timeMs); });
+        log('Planned ' + filteredAdditions.length + ' additions (' + plan.existingCount + ' existing, ' + plan.skipped.length + ' skipped)');
+        if (!filteredAdditions.length) {
           log('No new slots to add with current settings.');
           log('=== Complete ===');
           return;
         }
-        var insRes = await executor.runInsertions(plan, { pacingMs: config.pacingMs });
+        var filteredPlan = Object.assign({}, plan, { additions: filteredAdditions });
+        var insRes = await executor.runInsertions(filteredPlan, { pacingMs: config.pacingMs });
         log('Added ' + insRes.confirmed + '/' + insRes.total + ' slots. Review and click Continue/Save in Studio.');
       }
     } catch (err) {
@@ -508,6 +748,7 @@
     }
     log('=== Complete ===');
     safeSendMessage({ type: 'done', runState: executor.getState() });
+    scheduleEmbeddedRefresh(200);
   }
 
   async function handleRevert(config) {
@@ -524,6 +765,7 @@
     }
     log('=== Complete ===');
     safeSendMessage({ type: 'done', runState: executor.getState() });
+    scheduleEmbeddedRefresh(200);
   }
 
   // ─── Message Listener ────────────────────────────────────────
@@ -540,6 +782,11 @@
         .then(function (res) { sendResponse(res); })
         .catch(function () { sendResponse({ ready: false, reason: 'Status check failed' }); });
       return true;
+    }
+    if (msg.type === 'focusEmbedded') {
+      var ok = studioUI ? studioUI.focus() : false;
+      sendResponse({ ok: ok });
+      return;
     }
     if (msg.type === 'preview') {
       handlePreview(msg.config)

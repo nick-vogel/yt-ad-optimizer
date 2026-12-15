@@ -6,6 +6,7 @@
 
   var statusDot = document.getElementById('status-dot');
   var statusText = document.getElementById('status-text');
+  var focusStudioBtn = document.getElementById('focus-studio-btn');
   var previewEl = document.getElementById('preview');
   var progressBar = document.getElementById('progress-bar');
   var progressTitle = document.getElementById('progress-title');
@@ -347,6 +348,7 @@
 
     revertBtn.style.display = (!busy && runState.canRevert) ? 'block' : 'none';
     revertBtn.disabled = !isReady || busy;
+    if (focusStudioBtn) focusStudioBtn.style.display = isReady ? 'block' : 'none';
 
     if (busy) {
       setPreview('');
@@ -457,6 +459,9 @@
         'lib/audio-analysis.js',
         'lib/planner.js',
         'lib/executor.js',
+        'lib/overlay-math.js',
+        'lib/timeline-overlay.js',
+        'lib/studio-ui.js',
         'content.js',
       ],
     });
@@ -552,6 +557,16 @@
       }
     });
   });
+
+  if (focusStudioBtn) {
+    focusStudioBtn.addEventListener('click', function () {
+      if (!activeTabId) return;
+      chrome.tabs.sendMessage(activeTabId, { type: 'focusEmbedded' }, function () {
+        void chrome.runtime.lastError;
+        window.close();
+      });
+    });
+  }
 
   document.getElementById('done-btn').addEventListener('click', function () {
     flushPendingSave();
