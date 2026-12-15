@@ -171,6 +171,10 @@ h2 {
   margin-bottom: 8px;
 }
 
+.preset-bar.preset-bar-4 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .preset-btn {
   padding: 7px 4px;
   background: #2a2a2a;

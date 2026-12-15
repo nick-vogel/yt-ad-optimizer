@@ -139,7 +139,17 @@
     var root = findEditorRoot(panel);
     var timeline = queryInEditor(root, 'ytve-timeline');
     var waveform = queryInEditor(root, 'ytve-audio-waveform');
-    var playheadEl = queryInEditor(root, 'ytve-playhead#playhead') || queryInEditor(root, 'ytve-playhead');
+    var wfCanvas = null;
+    if (waveform) {
+      wfCanvas = waveform.querySelector('canvas') ||
+        (waveform.shadowRoot && waveform.shadowRoot.querySelector('canvas')) ||
+        null;
+    }
+    var markers = queryInEditor(root, 'ytve-timeline-markers');
+    var playheadEl = (markers && markers.playhead && markers.playhead.getBoundingClientRect ? markers.playhead : null) ||
+      queryInEditor(root, 'ytve-playhead#playhead') ||
+      queryInEditor(root, 'ytve-playhead');
+
     function rectOf(el) {
       if (!el) return null;
       var r = el.getBoundingClientRect();
@@ -153,7 +163,10 @@
     return {
       timeline: rectOf(timeline),
       waveform: rectOf(waveform),
+      waveformCanvas: rectOf(wfCanvas),
       playheadCenterX: playheadCenterX,
+      isPlayheadHiddenLeft: !!(timeline && timeline.isPlayheadHiddenLeft),
+      isPlayheadHiddenRight: !!(timeline && timeline.isPlayheadHiddenRight),
       timelineWidth: timeline && Number.isFinite(timeline.timelineWidth) ? timeline.timelineWidth : null,
       videoDurationMs: timeline && Number.isFinite(timeline.videoDurationMs) ? timeline.videoDurationMs : getScopedDurationMs(panel),
       playheadPositionMs: timeline && Number.isFinite(timeline.playheadPositionMs) ? timeline.playheadPositionMs : null,

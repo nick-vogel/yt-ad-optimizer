@@ -63,4 +63,24 @@ describe('overlay-math', () => {
     assert.equal(slice.endMs, 32000);
     assert.ok(slice.points.length >= 75 && slice.points.length <= 85);
   });
+
+  it('prefers inner waveformCanvas rect and hides when playhead is hidden off-viewport', () => {
+    const aligned = OverlayMath.computeOverlayMapping({
+      waveform: { x: 159, y: 580, width: 825, height: 48 },
+      waveformCanvas: { x: 183, y: 580, width: 777, height: 48 },
+      videoDurationMs: 541333,
+      playheadPositionMs: 0,
+      playheadCenterX: 183,
+    });
+    assert.equal(aligned.aligned, true);
+    assert.equal(aligned.originX, 183);
+
+    const hidden = OverlayMath.computeOverlayMapping({
+      waveform: { x: 159, y: 580, width: 825, height: 48 },
+      videoDurationMs: 541333,
+      isPlayheadHiddenLeft: true,
+    });
+    assert.equal(hidden.aligned, false);
+    assert.equal(hidden.reason, 'zoomed_or_panned');
+  });
 });

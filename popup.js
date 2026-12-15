@@ -75,10 +75,11 @@
   });
 
   function syncPresetHighlight() {
-    var detected = Planner.detectPreset(settings.quietMinGapSec, settings.quietMinSilenceMs);
-    settings.preset = detected;
+    var activePreset = settings.preset && Planner.PRESETS[settings.preset]
+      ? settings.preset
+      : Planner.detectPreset(settings.quietMinGapSec, settings.quietMinSilenceMs);
     presetBtns.forEach(function (b) {
-      b.classList.toggle('active', b.dataset.preset === detected);
+      b.classList.toggle('active', b.dataset.preset === activePreset);
     });
   }
 
@@ -114,7 +115,10 @@
 
   function readControlsIntoSettings() {
     var qGap = parseInt(quietMinGapInput.value, 10);
-    if (Number.isFinite(qGap) && qGap >= 1) settings.quietMinGapSec = qGap;
+    if (Number.isFinite(qGap) && qGap >= 1) {
+      if (qGap !== settings.quietMinGapSec) settings.preset = 'custom';
+      settings.quietMinGapSec = qGap;
+    }
 
     var qDurSec = parseFloat(quietMinDurationInput.value);
     if (Number.isFinite(qDurSec) && qDurSec >= 0.25) {
@@ -252,12 +256,17 @@
         pacingMs: settings.pacingMs,
       };
     }
+    var presetKey = settings.preset && Planner.CURVES[settings.preset] ? settings.preset : null;
     return {
       strategy: 'quiet',
+      curve: presetKey,
       minGapSec: settings.quietMinGapSec,
       minSilenceMs: settings.quietMinSilenceMs,
       addEndpoints: settings.quietAddEndpoints,
       avoidExisting: true,
+      sponsorStartSec: settings.sponsorStartSec,
+      sponsorEndSec: settings.sponsorEndSec,
+      sponsorBufferSec: settings.sponsorBufferSec != null ? settings.sponsorBufferSec : 35,
       pacingMs: settings.pacingMs,
     };
   }

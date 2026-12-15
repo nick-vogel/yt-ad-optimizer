@@ -35,12 +35,13 @@
 
     <!-- Quiet Breaks (default) -->
     <div id="tab-quiet" class="tab-content active">
-      <div class="preset-bar" role="group" aria-label="Quiet breaks presets">
-        <button class="preset-btn" data-preset="light" type="button">Light<span class="preset-sub">7m / 1.0s</span></button>
-        <button class="preset-btn active" data-preset="balanced" type="button">Balanced<span class="preset-sub">5m / 0.75s</span></button>
-        <button class="preset-btn" data-preset="frequent" type="button">Frequent<span class="preset-sub">3m / 0.5s</span></button>
+      <div class="preset-bar preset-bar-4" role="group" aria-label="Quiet breaks presets">
+        <button class="preset-btn active" data-preset="aggressive" type="button">Aggressive<span class="preset-sub">Rec. curve</span></button>
+        <button class="preset-btn" data-preset="medium" type="button">Medium<span class="preset-sub">Balanced</span></button>
+        <button class="preset-btn" data-preset="light" type="button">Light<span class="preset-sub">High TV %</span></button>
+        <button class="preset-btn" data-preset="every_min" type="button">Every 1m<span class="preset-sub">Max slots</span></button>
       </div>
-      <div class="hint">Adaptive audio calibration automatically adjusts to each video's noise floor and speech level.</div>
+      <div class="hint">Snaps each curve target within +/-15s to the quietest interior pause, avoiding existing and automatic slots.</div>
 
       <div class="checkbox-group">
         <input type="checkbox" id="quiet-add-endpoints" />
@@ -97,16 +98,16 @@
       <summary>Customize spacing &amp; pacing</summary>
       <div class="customize-body">
         <div class="control-group quiet-only-opt">
-          <label for="quiet-min-gap">Quiet Breaks min gap (seconds)</label>
-          <input type="number" id="quiet-min-gap" value="300" min="5" max="3600" step="5" />
+          <label for="quiet-min-gap">Custom min gap (seconds, switches off curve)</label>
+          <input type="number" id="quiet-min-gap" value="75" min="5" max="3600" step="5" />
         </div>
         <div class="control-group quiet-only-opt">
           <label for="quiet-min-duration">Min quiet duration (seconds)</label>
-          <input type="number" id="quiet-min-duration" value="0.75" min="0.25" max="10" step="0.25" />
+          <input type="number" id="quiet-min-duration" value="0.5" min="0.25" max="10" step="0.25" />
         </div>
         <div class="control-group">
           <label for="pacing-ms">Placement pacing (ms) <span class="readout" id="pacing-readout"></span></label>
-          <input type="number" id="pacing-ms" value="250" min="50" max="2000" step="50" />
+          <input type="number" id="pacing-ms" value="50" min="50" max="2000" step="50" />
         </div>
         <div class="hint">Each click waits for Studio to confirm before moving on. Increase pacing if your computer or connection is slow.</div>
       </div>

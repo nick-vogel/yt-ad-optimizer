@@ -141,11 +141,39 @@ describe('planner', () => {
     assert.equal(migrated.intervalStartSec, 0);
     assert.equal(migrated.quietMinGapSec, 180);
     assert.equal(migrated.quietMinSilenceMs, 500);
-    assert.equal(migrated.preset, 'frequent');
+    assert.equal(migrated.preset, 'custom');
     assert.equal(migrated.quietAddEndpoints, true);
     assert.equal(migrated.cleanupFlaggedOnly, false);
     assert.equal(migrated.cleanupMinGapSec, 90);
     assert.equal(migrated.pacingMs, 400);
     assert.equal(migrated.migratedFromV1, true);
+  });
+
+  it('snaps Aggressive guide curve targets within +/-15s to quiet breaks and respects sponsor buffer', () => {
+    const durationMs = 15 * 60 * 1000; // 15 min
+    // Guide Aggressive anchors: 60s, 135s (2:15), 225s (3:45), 315s (5:15), 405s (6:45), 495s (8:15), 600s, 720s, 840s
+    const analysis = buildMockAnalysis(durationMs, [
+      { startMs: 56000, endMs: 57200, amp: 0.005 },   // -3.4s from 60s anchor -> snaps here
+      { startMs: 141000, endMs: 142200, amp: 0.005 }, // +6.6s from 135s anchor -> snaps here
+      { startMs: 224000, endMs: 225200, amp: 0.005 }, // inside sponsor 3:30-4:15 (+35s buf = 2:55-4:50) -> skipped!
+      { startMs: 316000, endMs: 317200, amp: 0.005 }, // 5:16 -> outside sponsor buffer (ends at 4:50 = 290s) -> snaps here
+    ]);
+
+    const snapshot = Slots.normalizeSnapshot({ durationMs, renderData: [] });
+    const plan = Planner.buildPlan(snapshot, analysis, {
+      strategy: 'quiet',
+      curve: 'aggressive',
+      sponsorStartSec: '3:30',
+      sponsorEndSec: '4:15',
+      sponsorBufferSec: 35,
+      addEndpoints: false,
+    });
+
+    assert.equal(plan.ok, true);
+    assert.equal(plan.additions.length, 3);
+    assert.ok(plan.additions[0].timeMs >= 56100 && plan.additions[0].timeMs <= 57100);
+    assert.ok(plan.additions[1].timeMs >= 141100 && plan.additions[1].timeMs <= 142100);
+    assert.ok(plan.additions[2].timeMs >= 316100 && plan.additions[2].timeMs <= 317100);
+    assert.ok(plan.skipped.some(s => s.category === 'sponsor_exclusion'));
   });
 });

@@ -95,12 +95,13 @@
 
   function configFromSettings(s, strategyOverride) {
     var st = strategyOverride || s.strategy || 'quiet';
+    var pacing = s.pacingMs || 50;
     if (st === 'cleanup') {
       return {
         strategy: 'cleanup',
         flaggedOnly: !!s.cleanupFlaggedOnly,
         minGapSec: s.cleanupMinGapSec || 60,
-        pacingMs: s.pacingMs || 250,
+        pacingMs: pacing,
       };
     }
     if (st === 'interval') {
@@ -110,19 +111,27 @@
         startSec: Number.isFinite(s.intervalStartSec) ? s.intervalStartSec : 60,
         avoidExisting: !!s.intervalAvoidExisting,
         addEndpoints: !!s.intervalAddEndpoints,
-        pacingMs: s.pacingMs || 250,
+        sponsorStartSec: s.sponsorStartSec,
+        sponsorEndSec: s.sponsorEndSec,
+        sponsorBufferSec: s.sponsorBufferSec != null ? s.sponsorBufferSec : 35,
+        pacingMs: pacing,
       };
     }
     if (st === 'endpoints') {
-      return { strategy: 'endpoints', pacingMs: s.pacingMs || 250 };
+      return { strategy: 'endpoints', pacingMs: pacing };
     }
+    var presetKey = s.preset && Planner.CURVES[s.preset] ? s.preset : null;
     return {
       strategy: 'quiet',
-      minGapSec: s.quietMinGapSec || 300,
-      minSilenceMs: s.quietMinSilenceMs || 750,
+      curve: presetKey,
+      minGapSec: s.quietMinGapSec || 75,
+      minSilenceMs: s.quietMinSilenceMs || 500,
       addEndpoints: !!s.quietAddEndpoints,
       avoidExisting: true,
-      pacingMs: s.pacingMs || 250,
+      sponsorStartSec: s.sponsorStartSec,
+      sponsorEndSec: s.sponsorEndSec,
+      sponsorBufferSec: s.sponsorBufferSec != null ? s.sponsorBufferSec : 35,
+      pacingMs: pacing,
     };
   }
 
@@ -476,7 +485,7 @@
       var btn = findManualRowDeleteBtn(panel, slot.timeMs);
       if (!btn) return false;
       try { btn.scrollIntoView({ block: 'center' }); } catch (_) {}
-      await new Promise(function (r) { setTimeout(r, 40); });
+      await new Promise(function (r) { setTimeout(r, 20); });
       btn.click();
       return true;
     },
@@ -594,10 +603,14 @@
   var geoTickTimer = null;
   function onViewportShift() {
     clearTimeout(geoTickTimer);
-    geoTickTimer = setTimeout(function () { refreshOverlayOnly().catch(function () {}); }, 80);
+    geoTickTimer = setTimeout(function () { refreshOverlayOnly().catch(function () {}); }, 75);
   }
   window.addEventListener('resize', onViewportShift);
   window.addEventListener('scroll', onViewportShift, true);
+  // Catch Studio timeline zoom button clicks, zoom slider drags, and horizontal wheel pans.
+  document.addEventListener('click', onViewportShift, true);
+  document.addEventListener('wheel', onViewportShift, { passive: true, capture: true });
+  document.addEventListener('pointerup', onViewportShift, true);
 
   function onStorageChanged(changes, area) {
     if (area !== 'sync' || !changes[SETTINGS_V2_KEY]) return;
@@ -618,6 +631,9 @@
     try { document.removeEventListener('visibilitychange', onVisibilityChange); } catch (_) {}
     try { window.removeEventListener('resize', onViewportShift); } catch (_) {}
     try { window.removeEventListener('scroll', onViewportShift, true); } catch (_) {}
+    try { document.removeEventListener('click', onViewportShift, true); } catch (_) {}
+    try { document.removeEventListener('wheel', onViewportShift, true); } catch (_) {}
+    try { document.removeEventListener('pointerup', onViewportShift, true); } catch (_) {}
     try {
       if (chrome.storage && chrome.storage.onChanged) chrome.storage.onChanged.removeListener(onStorageChanged);
     } catch (_) {}
@@ -754,7 +770,7 @@
   async function handleRevert(config) {
     log('=== Reverting last run (v' + VERSION + ') ===');
     try {
-      var revRes = await executor.revertLastRun({ pacingMs: (config && config.pacingMs) || 250 });
+      var revRes = await executor.revertLastRun({ pacingMs: (config && config.pacingMs) || 50 });
       if (!revRes.ok) {
         log('Revert skipped: ' + revRes.reason, 'warn');
       } else {
