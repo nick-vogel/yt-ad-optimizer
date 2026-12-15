@@ -403,8 +403,11 @@
       ? (currentSettings.quietMinGapSec || 300) * 1000
       : (strategy === 'interval' && currentSettings.intervalAvoidExisting ? (currentSettings.intervalSec || 60) * 1000 : 0);
 
+    var mountContainer = (panel && panel.closest('dialog, tp-yt-paper-dialog, ytcp-uploads-dialog')) || document.body;
+
     timelineOverlay.update({
       visible: true,
+      mountContainer: mountContainer,
       isDark: studioUI ? studioUI.isDarkTheme() : true,
       geometry: geoRes.data,
       plan: lastPlan,

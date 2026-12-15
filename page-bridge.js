@@ -151,13 +151,15 @@
       queryInEditor(root, 'ytve-playhead#playhead') ||
       queryInEditor(root, 'ytve-playhead');
 
-    // Read Studio's zoom slider (value > min means the timeline is zoomed in).
+    // Only read an explicit zoom slider (avoid matching the video player's volume/scrubber slider).
     var isZoomed = null;
-    var zoomSlider = queryInEditor(root, 'tp-yt-paper-slider, paper-slider, ytve-zoom-slider tp-yt-paper-slider, input[type="range"]');
-    if (zoomSlider && Number.isFinite(Number(zoomSlider.value))) {
+    var zoomSlider = queryInEditor(root, 'ytve-zoom-slider tp-yt-paper-slider, ytve-zoom-slider paper-slider, [id*="zoom"] tp-yt-paper-slider, [aria-label*="zoom" i]');
+    if (zoomSlider && zoomSlider.min !== undefined && zoomSlider.min !== null && zoomSlider.min !== '') {
       var zVal = Number(zoomSlider.value);
-      var zMin = Number.isFinite(Number(zoomSlider.min)) ? Number(zoomSlider.min) : 0;
-      isZoomed = zVal > zMin;
+      var zMin = Number(zoomSlider.min);
+      if (Number.isFinite(zVal) && Number.isFinite(zMin)) {
+        isZoomed = zVal > zMin;
+      }
     }
 
     function rectOf(el) {
@@ -166,9 +168,10 @@
       return { x: r.x, y: r.y, width: r.width, height: r.height };
     }
     var playheadRect = rectOf(playheadEl);
-    var playheadCenterX = playheadRect && playheadRect.width > 0
+    // Only trust playheadRect when it is the narrow playhead handle/line (not a full-width track wrapper).
+    var playheadCenterX = (playheadRect && playheadRect.width > 0 && playheadRect.width <= 32)
       ? (playheadRect.x + playheadRect.width / 2)
-      : (playheadRect ? playheadRect.x : null);
+      : null;
 
     return {
       timeline: rectOf(timeline),
