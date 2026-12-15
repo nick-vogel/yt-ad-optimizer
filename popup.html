@@ -2,133 +2,192 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mid-Roll Manager</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <div class="header-row">
-      <h2>Mid-Roll Manager</h2>
-      <span class="version-pill">v2.5</span>
-    </div>
+    <svg aria-hidden="true" class="sprite">
+      <defs>
+        <symbol id="icon-check" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="m6.5 10 2.5 2.5 4.5-5"/></symbol>
+        <symbol id="icon-warn" viewBox="0 0 20 20"><path d="M10 3 2 17h16L10 3Z"/><path d="M10 8v4m0 2.5v.5"/></symbol>
+        <symbol id="icon-queue" viewBox="0 0 22 22"><path d="M2 5h12M2 10h8M2 15h5M13 14v2m3-6v9m3-6v3"/></symbol>
+        <symbol id="icon-play" viewBox="0 0 20 20"><path d="M5 3.5 16 10 5 16.5Z"/></symbol>
+        <symbol id="icon-pause" viewBox="0 0 20 20"><path d="M6 4v12m8-12v12" stroke-width="3"/></symbol>
+        <symbol id="icon-go" viewBox="0 0 16 16"><path d="M4 12 12 4M4 4h8v8"/></symbol>
+        <symbol id="icon-chevron" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></symbol>
+        <symbol id="icon-recent" viewBox="0 0 20 20"><path d="M2 3v5h5M2.5 8A7.7 7.7 0 1 1 3 14M10 6v4l3 2"/></symbol>
+      </defs>
+    </svg>
 
-    <div id="status">
-      <span id="status-dot" class="checking"></span>
-      <span id="status-text">Checking...</span>
-    </div>
+    <article class="popup" aria-label="Mid-Roll Manager">
+      <header class="row">
+        <h1>
+          <svg viewBox="0 0 20 20" class="wave" aria-hidden="true">
+            <path d="M2 9v2m4-6v10m4-13v16m4-12v8m4-6v4"/>
+          </svg>
+          Mid-Roll Manager
+        </h1>
+        <span id="status" class="off">Checking...</span>
+      </header>
 
-    <button id="focus-studio-btn" class="secondary-btn" style="display: none" type="button">Open Embedded Inspector in Studio</button>
+      <section id="offline" hidden>
+        <h2 id="offlineTitle">Open a video in YouTube Studio</h2>
+        <p id="offlineBody">Under Monetization, select <strong>Manage mid-rolls</strong>. Then open this popup again to review ad slots.</p>
+        <button class="primary" id="openStudio" type="button">
+          Open YouTube Studio
+          <svg aria-hidden="true"><use href="#icon-go"/></svg>
+        </button>
+      </section>
 
-    <div id="queue-card" style="display: none" class="customize-box">
-      <div id="queue-title" style="font-size: 12px; font-weight: 600; margin-bottom: 4px;"></div>
-      <div id="queue-sub" class="hint" style="margin-bottom: 6px;"></div>
-      <div class="progress-actions">
-        <button id="queue-next-btn" type="button" class="primary-btn" style="margin: 0; padding: 6px;">Next Video</button>
-        <button id="queue-skip-btn" type="button" class="secondary-btn" style="margin: 0; padding: 6px;">Skip</button>
-        <button id="queue-clear-btn" type="button" class="secondary-btn" style="margin: 0; padding: 6px;">End</button>
+      <div id="connected" hidden>
+        <button id="inspect" type="button">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l5 5"/></svg>
+          Open Embedded Inspector in Studio
+          <svg aria-hidden="true"><use href="#icon-go"/></svg>
+        </button>
+
+        <div id="notice" role="status" hidden></div>
+
+        <section id="queue" class="queue" hidden aria-label="Guided Queue">
+          <div class="row">
+            <strong><svg aria-hidden="true"><use href="#icon-queue"/></svg>Guided Queue</strong>
+            <span id="queueCount" class="muted"></span>
+          </div>
+          <div id="video"></div>
+          <div class="muted">Click Continue and Save before moving on.</div>
+          <div class="actions">
+            <button id="end" type="button" aria-label="End Guided Queue">End</button>
+            <button id="skip" type="button">Skip</button>
+            <button class="primary" id="next" type="button">Next Video</button>
+          </div>
+        </section>
+
+        <section id="progress" hidden>
+          <div class="row">
+            <h2 id="runTitle"></h2>
+            <span id="runCount" class="ts"></span>
+          </div>
+          <div class="track" id="track" role="progressbar" aria-label="Run progress" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+            <div id="fill"></div>
+          </div>
+          <div class="row muted">
+            <span id="confirmed"></span>
+            <span id="runTime" class="ts"></span>
+          </div>
+          <div class="pair">
+            <button id="pause" class="primary" type="button"></button>
+            <button class="danger" id="stop" type="button">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="1"/></svg>
+              <span id="stopLabel">Stop</span>
+            </button>
+          </div>
+        </section>
+
+        <section id="configure" class="dock" aria-label="Placement strategy">
+          <div class="tabs" role="group" aria-label="Strategy">
+            <button data-tab="quiet" type="button" aria-pressed="true">Quiet Breaks</button>
+            <button data-tab="interval" type="button" aria-pressed="false">Intervals</button>
+            <button data-tab="cleanup" type="button" aria-pressed="false">Cleanup</button>
+          </div>
+
+          <div id="settings">
+            <div id="quiet" class="options">
+              <div class="section-head">Guide curve<span id="curveInfo"></span></div>
+              <div class="seg" role="group" aria-label="Guide curve">
+                <button data-curve="aggressive" type="button" aria-pressed="true">Aggressive</button>
+                <button data-curve="medium" type="button" aria-pressed="false">Medium</button>
+                <button data-curve="light" type="button" aria-pressed="false">Light</button>
+                <button data-curve="every_min" type="button" aria-pressed="false">Every 1m</button>
+              </div>
+              <p class="hint" id="curveHint"></p>
+            </div>
+
+            <div id="interval" class="options" hidden>
+              <div class="pair">
+                <label>Every <input id="every" type="number" min="15" max="1800" step="15" value="60" required /> s</label>
+                <label>Start at <input id="start" type="number" min="0" max="86400" step="15" value="60" required /> s</label>
+              </div>
+              <label><input type="checkbox" id="avoid" />Avoid existing and automatic slots</label>
+            </div>
+
+            <div id="cleanup" class="options" hidden>
+              <div class="seg" role="group" aria-label="Cleanup method">
+                <button data-method="flagged" type="button" aria-pressed="true">Remove flagged</button>
+                <button data-method="spacing" type="button" aria-pressed="false">Spacing</button>
+              </div>
+              <label id="spacing" hidden>Min gap <input id="gap" type="number" min="5" max="600" step="5" value="60" required /> s</label>
+              <p class="hint">Automatic slots and pending reviews stay protected.</p>
+            </div>
+
+            <div class="row" id="optionsRow">
+              <label id="endLabel"><input type="checkbox" id="endpoints" />Add start &amp; end slots</label>
+              <button class="tool" id="customize" type="button" aria-expanded="false" aria-controls="details">
+                <svg viewBox="0 0 16 16" stroke-width="1.4" aria-hidden="true">
+                  <path d="M1 5h3m4 0h7M1 11h7m4 0h3"/>
+                  <circle cx="6" cy="5" r="2"/>
+                  <circle cx="10" cy="11" r="2"/>
+                </svg>
+                Customize
+                <svg class="down" aria-hidden="true"><use href="#icon-chevron"/></svg>
+              </button>
+            </div>
+
+            <div id="details" hidden>
+              <div id="customQuiet" class="pair">
+                <label title="Editing the minimum gap replaces the guide curve">
+                  Min gap (s)
+                  <input id="minGap" value="75" type="number" min="5" max="3600" step="5" required />
+                </label>
+                <label>
+                  Min quiet (s)
+                  <input id="silence" value="0.5" type="number" min="0.25" max="10" step="0.05" required />
+                </label>
+              </div>
+
+              <div id="sponsor">
+                <div class="row">
+                  <strong>Sponsor skip</strong>
+                  <span class="muted" id="sponsorBufNote">35s buffer on both sides</span>
+                </div>
+                <div class="row">
+                  <input id="from" type="text" aria-label="Sponsor start (mm:ss)" placeholder="mm:ss" maxlength="10" />
+                  <span class="muted">to</span>
+                  <input id="to" type="text" aria-label="Sponsor end (mm:ss)" placeholder="mm:ss" maxlength="10" />
+                  <button id="clear" type="button" aria-label="Clear sponsor skip" title="Clear sponsor skip" hidden>×</button>
+                </div>
+              </div>
+
+              <label id="paceRow">
+                Placement pacing (ms)
+                <input id="pace" type="number" min="50" max="2000" step="50" value="50" required />
+              </label>
+            </div>
+          </div>
+
+          <div class="action">
+            <div id="diff" role="status"></div>
+            <button id="apply" class="primary" type="button" disabled>Add Quiet Breaks</button>
+            <button id="endsOnly" type="button" hidden>Add Start &amp; End Only</button>
+          </div>
+        </section>
+
+        <footer>
+          <div class="row">
+            <button id="logs" class="logs" type="button" aria-expanded="false" aria-controls="history">
+              <svg aria-hidden="true"><use href="#icon-recent"/></svg>
+              Recent logs
+              <svg class="down" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            </button>
+            <button id="revert" type="button" hidden>
+              <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M7 3 2 8l5 5M2 8h8q6 0 6 7"/></svg>
+              Revert last run
+            </button>
+          </div>
+          <ul id="history" hidden></ul>
+        </footer>
       </div>
-    </div>
-
-    <div id="preview"></div>
-    <div id="progress-bar" style="display: none">
-      <div id="progress-title"></div>
-      <div id="progress-sub"></div>
-      <div class="progress-actions">
-        <button id="pause-btn" type="button">Pause</button>
-        <button id="stop-btn" type="button">Stop</button>
-      </div>
-    </div>
-
-    <div class="tab-bar">
-      <button class="tab active" data-tab="quiet" type="button">Quiet Breaks</button>
-      <button class="tab" data-tab="interval" type="button">Intervals</button>
-      <button class="tab" data-tab="cleanup" type="button">Cleanup</button>
-    </div>
-
-    <!-- Quiet Breaks (default) -->
-    <div id="tab-quiet" class="tab-content active">
-      <div class="preset-bar preset-bar-4" role="group" aria-label="Quiet breaks presets">
-        <button class="preset-btn active" data-preset="aggressive" type="button">Aggressive<span class="preset-sub">Rec. curve</span></button>
-        <button class="preset-btn" data-preset="medium" type="button">Medium<span class="preset-sub">Balanced</span></button>
-        <button class="preset-btn" data-preset="light" type="button">Light<span class="preset-sub">High TV %</span></button>
-        <button class="preset-btn" data-preset="every_min" type="button">Every 1m<span class="preset-sub">Max slots</span></button>
-      </div>
-      <div class="hint">Snaps each curve target within +/-15s to the quietest interior pause, avoiding existing and automatic slots.</div>
-
-      <div class="checkbox-group">
-        <input type="checkbox" id="quiet-add-endpoints" />
-        <label for="quiet-add-endpoints">Also add an ad at the start and end</label>
-      </div>
-
-      <button id="quiet-apply-btn" class="primary-btn" disabled type="button">Add Quiet Breaks</button>
-    </div>
-
-    <!-- Regular Intervals -->
-    <div id="tab-interval" class="tab-content">
-      <div class="control-group">
-        <label for="interval-sec">Place an ad every N seconds</label>
-        <input type="number" id="interval-sec" value="60" min="15" max="1800" step="15" />
-      </div>
-
-      <div class="control-group">
-        <label for="interval-start">Start at (seconds)</label>
-        <input type="number" id="interval-start" value="60" min="0" max="86400" step="15" />
-      </div>
-
-      <div class="checkbox-group">
-        <input type="checkbox" id="interval-avoid-existing" />
-        <label for="interval-avoid-existing">Avoid existing and automatic slots</label>
-      </div>
-
-      <div class="checkbox-group">
-        <input type="checkbox" id="interval-add-endpoints" />
-        <label for="interval-add-endpoints">Also add an ad at the start and end</label>
-      </div>
-
-      <button id="interval-apply-btn" class="primary-btn" disabled type="button">Insert Ad Slots</button>
-      <button id="endpoints-btn" class="secondary-btn" disabled type="button">Add Ad at Start &amp; End Only</button>
-    </div>
-
-    <!-- Cleanup -->
-    <div id="tab-cleanup" class="tab-content">
-      <div class="checkbox-group">
-        <input type="checkbox" id="cleanup-flagged-only" checked />
-        <label for="cleanup-flagged-only">Only remove verified flagged slots</label>
-      </div>
-
-      <div class="control-group" id="cleanup-interval-group">
-        <label for="cleanup-min-gap">Min seconds between kept ads</label>
-        <input type="number" id="cleanup-min-gap" value="60" min="5" max="600" step="5" />
-      </div>
-      <div class="hint">Automatic slots and pending reviews are always protected.</div>
-
-      <button id="cleanup-apply-btn" class="primary-btn" disabled type="button">Run Cleanup</button>
-    </div>
-
-    <!-- Shared Customize drawer (one pacing control for all modes) -->
-    <details id="customize-details" class="customize-box">
-      <summary>Customize spacing &amp; pacing</summary>
-      <div class="customize-body">
-        <div class="control-group quiet-only-opt">
-          <label for="quiet-min-gap">Custom min gap (seconds, switches off curve)</label>
-          <input type="number" id="quiet-min-gap" value="75" min="5" max="3600" step="5" />
-        </div>
-        <div class="control-group quiet-only-opt">
-          <label for="quiet-min-duration">Min quiet duration (seconds)</label>
-          <input type="number" id="quiet-min-duration" value="0.5" min="0.25" max="10" step="0.25" />
-        </div>
-        <div class="control-group">
-          <label for="pacing-ms">Placement pacing (ms) <span class="readout" id="pacing-readout"></span></label>
-          <input type="number" id="pacing-ms" value="50" min="50" max="2000" step="50" />
-        </div>
-        <div class="hint">Each click waits for Studio to confirm before moving on. Increase pacing if your computer or connection is slow.</div>
-      </div>
-    </details>
-
-    <button id="revert-btn" class="secondary-btn" style="display: none" type="button">Revert Last Run</button>
-
-    <div id="summary"></div>
-    <div id="log-area"></div>
-
-    <button id="done-btn" type="button">Done</button>
+    </article>
 
     <script src="lib/slot-model.js"></script>
     <script src="lib/audio-analysis.js"></script>

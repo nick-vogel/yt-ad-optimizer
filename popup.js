@@ -4,174 +4,334 @@
   var Planner = window.MidRollPlanner;
   var Slots = window.MidRollSlots;
 
-  var statusDot = document.getElementById('status-dot');
-  var statusText = document.getElementById('status-text');
-  var focusStudioBtn = document.getElementById('focus-studio-btn');
-  var previewEl = document.getElementById('preview');
-  var progressBar = document.getElementById('progress-bar');
-  var progressTitle = document.getElementById('progress-title');
-  var progressSub = document.getElementById('progress-sub');
-  var pauseBtn = document.getElementById('pause-btn');
-  var stopBtn = document.getElementById('stop-btn');
-  var revertBtn = document.getElementById('revert-btn');
-  var summaryEl = document.getElementById('summary');
-  var logArea = document.getElementById('log-area');
+  function $(id) {
+    return document.getElementById(id);
+  }
 
-  var quietApplyBtn = document.getElementById('quiet-apply-btn');
-  var intervalApplyBtn = document.getElementById('interval-apply-btn');
-  var endpointsBtn = document.getElementById('endpoints-btn');
-  var cleanupApplyBtn = document.getElementById('cleanup-apply-btn');
-  var queueCard = document.getElementById('queue-card');
-  var queueTitle = document.getElementById('queue-title');
-  var queueSub = document.getElementById('queue-sub');
-  var queueNextBtn = document.getElementById('queue-next-btn');
-  var queueSkipBtn = document.getElementById('queue-skip-btn');
-  var queueClearBtn = document.getElementById('queue-clear-btn');
+  function all(selector) {
+    return Array.prototype.slice.call(document.querySelectorAll(selector));
+  }
 
-  var quietMinGapInput = document.getElementById('quiet-min-gap');
-  var quietMinDurationInput = document.getElementById('quiet-min-duration');
-  var quietAddEndpointsCb = document.getElementById('quiet-add-endpoints');
+  function show(id, visible) {
+    var el = $(id);
+    if (el) el.hidden = !visible;
+  }
 
-  var intervalSecInput = document.getElementById('interval-sec');
-  var intervalStartInput = document.getElementById('interval-start');
-  var intervalAvoidExistingCb = document.getElementById('interval-avoid-existing');
-  var intervalAddEndpointsCb = document.getElementById('interval-add-endpoints');
+  function setText(id, value) {
+    var el = $(id);
+    if (el) el.textContent = value;
+  }
 
-  var cleanupFlaggedOnlyCb = document.getElementById('cleanup-flagged-only');
-  var cleanupIntervalGroup = document.getElementById('cleanup-interval-group');
-  var cleanupMinGapInput = document.getElementById('cleanup-min-gap');
+  function press(key, value) {
+    all('button[data-' + key + ']').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', btn.dataset[key] === value ? 'true' : 'false');
+    });
+  }
 
-  var pacingMsInput = document.getElementById('pacing-ms');
-  var pacingReadout = document.getElementById('pacing-readout');
+  function pluralize(n, noun) {
+    return n + ' ' + noun + (n === 1 ? '' : 's');
+  }
 
-  var isReady = false;
-  var activeTabId = null;
-  var runState = { state: 'idle', canRevert: false };
-  var settings = Object.assign({}, Planner.DEFAULT_SETTINGS);
+  var CURVE_DESCRIPTIONS = {
+    aggressive: 'Recommended',
+    medium: 'Balanced',
+    light: 'High TV share',
+    every_min: 'Every minute',
+  };
 
   var SETTINGS_V2_KEY = 'settingsV2';
   var LEGACY_SETTINGS_KEY = 'settings';
-  var SAVE_DEBOUNCE_MS = 300;
+  var SAVE_DEBOUNCE_MS = 250;
+  var PING_ATTEMPTS = 3;
+  var PING_GAP_MS = 300;
+  var POST_INJECT_WAIT_MS = 400;
+
+  var isReady = false;
+  var isOnStudioTab = false;
+  var statusReason = '';
+  var activeTabId = null;
+  var videoDurationSec = 0;
+  var runState = { state: 'idle', canRevert: false };
+  var queueState = null;
+  var settings = Object.assign({}, Planner.DEFAULT_SETTINGS);
+  var logEntries = [];
+  var lastPreview = null;
+  var injectedOnce = false;
   var saveTimer = null;
+  var noticeTimer = null;
+  var previewToken = 0;
+  var previewDebounce = null;
+  var prevRunStateName = 'idle';
 
-  // ─── Tabs & Presets ──────────────────────────────────────────
+  // ─── Disclosures & Notices ───────────────────────────────────
 
-  var tabs = document.querySelectorAll('.tab');
-  var presetBtns = document.querySelectorAll('.preset-btn');
-
-  function activateTab(tabName) {
-    settings.strategy = tabName;
-    tabs.forEach(function (t) {
-      t.classList.toggle('active', t.dataset.tab === tabName);
-    });
-    document.querySelectorAll('.tab-content').forEach(function (c) {
-      c.classList.toggle('active', c.id === 'tab-' + tabName);
-    });
-    document.querySelectorAll('.quiet-only-opt').forEach(function (el) {
-      el.style.display = tabName === 'quiet' ? 'block' : 'none';
-    });
-    scheduleSave();
-    requestPreview();
+  function setDisclosure(buttonId, targetId, open) {
+    $(buttonId).setAttribute('aria-expanded', open ? 'true' : 'false');
+    show(targetId, open);
   }
 
-  tabs.forEach(function (tab) {
-    tab.addEventListener('click', function () {
-      activateTab(tab.dataset.tab);
-    });
-  });
-
-  function syncPresetHighlight() {
-    var activePreset = settings.preset && Planner.PRESETS[settings.preset]
-      ? settings.preset
-      : Planner.detectPreset(settings.quietMinGapSec, settings.quietMinSilenceMs);
-    presetBtns.forEach(function (b) {
-      b.classList.toggle('active', b.dataset.preset === activePreset);
-    });
+  function setLogsOpen(open) {
+    setDisclosure('logs', 'history', open);
+    if (open && !$('details').hidden) {
+      setDisclosure('customize', 'details', false);
+    }
   }
 
-  presetBtns.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var p = Planner.PRESETS[btn.dataset.preset];
-      if (!p) return;
-      settings.preset = btn.dataset.preset;
-      settings.quietMinGapSec = p.minGapSec;
-      settings.quietMinSilenceMs = p.minSilenceMs;
-      quietMinGapInput.value = String(p.minGapSec);
-      quietMinDurationInput.value = String(p.minSilenceMs / 1000);
-      syncPresetHighlight();
-      scheduleSave();
-      requestPreview();
-    });
-  });
-
-  function updatePacingReadout() {
-    var ms = parseInt(pacingMsInput.value, 10);
-    pacingReadout.textContent = isNaN(ms) ? '' : '= ' + (ms / 1000) + ' s';
+  function showNotice(text) {
+    clearTimeout(noticeTimer);
+    setText('notice', text || '');
+    show('notice', !!text);
+    if (text) {
+      noticeTimer = setTimeout(function () {
+        show('notice', false);
+      }, 3200);
+    }
   }
 
-  function syncCleanupVisibility() {
-    cleanupIntervalGroup.style.display = cleanupFlaggedOnlyCb.checked ? 'none' : 'block';
+  // ─── Logs List ───────────────────────────────────────────────
+
+  function renderHistory() {
+    var list = $('history');
+    list.textContent = '';
+
+    if (!logEntries.length) {
+      var empty = document.createElement('li');
+      empty.textContent = 'No activity yet.';
+      list.appendChild(empty);
+      return;
+    }
+
+    var recent = logEntries.slice(-24).reverse();
+    for (var i = 0; i < recent.length; i++) {
+      var entry = recent[i];
+      var li = document.createElement('li');
+      if (entry.level === 'warn' || entry.level === 'error') {
+        li.className = entry.level;
+      }
+
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('aria-hidden', 'true');
+      var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', entry.level === 'warn' || entry.level === 'error' ? '#icon-warn' : '#icon-check');
+      svg.appendChild(use);
+
+      li.appendChild(svg);
+      li.appendChild(document.createTextNode(entry.text));
+      list.appendChild(li);
+    }
+    list.scrollTop = 0;
   }
 
-  // ─── Settings Persistence (with v1.4 migration) ──────────────
+  function appendLog(text, level) {
+    if (!text) return;
+    logEntries.push({ text: text, level: level || 'info' });
+    if (logEntries.length > 120) {
+      logEntries.splice(0, logEntries.length - 120);
+    }
+    renderHistory();
+  }
+
+  function restoreLogs(entries) {
+    if (!Array.isArray(entries)) return;
+    logEntries = entries.slice(-120);
+    renderHistory();
+  }
+
+  // ─── Validation & Settings Sync ──────────────────────────────
 
   function syncStorage() {
     return (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) || null;
   }
 
-  function readControlsIntoSettings() {
-    var qGap = parseInt(quietMinGapInput.value, 10);
-    if (Number.isFinite(qGap) && qGap >= 1) {
-      if (qGap !== settings.quietMinGapSec) settings.preset = 'custom';
+  function activeCurveKey() {
+    if (settings.preset && Planner.CURVES[settings.preset]) return settings.preset;
+    return 'custom';
+  }
+
+  function validateControls() {
+    var strategy = settings.strategy || 'quiet';
+    var isQuiet = strategy === 'quiet';
+    var isCleanup = strategy === 'cleanup';
+    var isSpacing = isCleanup && !settings.cleanupFlaggedOnly;
+
+    var fromEl = $('from');
+    var toEl = $('to');
+    var fromRaw = fromEl.value.trim();
+    var toRaw = toEl.value.trim();
+    var hasSponsor = !!(fromRaw || toRaw);
+    show('clear', hasSponsor);
+
+    var sponsorStart = hasSponsor ? Planner.parseTimestampSec(fromRaw) : null;
+    var sponsorEnd = hasSponsor ? Planner.parseTimestampSec(toRaw) : null;
+    var sponsorInvalid = hasSponsor && (
+      sponsorStart === null ||
+      sponsorEnd === null ||
+      sponsorEnd <= sponsorStart ||
+      (videoDurationSec > 0 && sponsorEnd > videoDurationSec)
+    );
+
+    fromEl.setAttribute('aria-invalid', !isCleanup && sponsorInvalid ? 'true' : 'false');
+    toEl.setAttribute('aria-invalid', !isCleanup && sponsorInvalid ? 'true' : 'false');
+
+    $('customize').title = hasSponsor && !isCleanup && !sponsorInvalid
+      ? ('Sponsor skip · ' + fromRaw + ' to ' + toRaw)
+      : 'Customize settings';
+
+    var activeIds = ['pace'];
+    if (isQuiet) activeIds.push('minGap', 'silence');
+    else if (isSpacing) activeIds.push('gap');
+    else if (!isCleanup) activeIds.push('every', 'start');
+
+    ['pace', 'minGap', 'silence', 'gap', 'every', 'start'].forEach(function (id) {
+      $(id).setAttribute('aria-invalid', 'false');
+    });
+
+    var labels = {
+      pace: 'placement pacing',
+      minGap: 'min gap',
+      silence: 'min quiet duration',
+      gap: 'min gap',
+      every: 'interval',
+      start: 'start time',
+    };
+
+    var badId = null;
+    for (var i = 0; i < activeIds.length; i++) {
+      var id = activeIds[i];
+      var input = $(id);
+      var raw = input.value.trim();
+      var num = Number(raw);
+      var min = Number(input.min);
+      var max = Number(input.max);
+      var needsInt = id !== 'silence';
+      var invalid = raw === '' || !Number.isFinite(num) || num < min || num > max || (needsInt && !Number.isInteger(num));
+      if (invalid) {
+        input.setAttribute('aria-invalid', 'true');
+        if (!badId) badId = id;
+      }
+    }
+
+    if (badId) {
+      return { ok: false, error: 'Check the value for ' + labels[badId] + '.' };
+    }
+
+    if (!isCleanup && sponsorInvalid) {
+      var cap = videoDurationSec > 0
+        ? ('Use mm:ss in order, up to ' + Slots.formatMs(videoDurationSec * 1000, false) + '.')
+        : 'Enter both sponsor start and end as mm:ss in order.';
+      return { ok: false, error: cap };
+    }
+
+    return {
+      ok: true,
+      hasSponsor: hasSponsor,
+      sponsorStart: sponsorStart,
+      sponsorEnd: sponsorEnd,
+    };
+  }
+
+  function readControlsIntoSettings(changedId) {
+    var qGap = parseInt($('minGap').value, 10);
+    if (Number.isFinite(qGap) && qGap >= 5 && qGap <= 3600) {
+      if (changedId === 'minGap') settings.preset = 'custom';
       settings.quietMinGapSec = qGap;
     }
 
-    var qDurSec = parseFloat(quietMinDurationInput.value);
-    if (Number.isFinite(qDurSec) && qDurSec >= 0.25) {
+    var qDurSec = parseFloat($('silence').value);
+    if (Number.isFinite(qDurSec) && qDurSec >= 0.25 && qDurSec <= 10) {
       settings.quietMinSilenceMs = Math.max(250, Math.round(qDurSec * 1000));
     }
-    settings.quietAddEndpoints = !!quietAddEndpointsCb.checked;
 
-    var iSec = parseInt(intervalSecInput.value, 10);
-    if (Number.isFinite(iSec) && iSec >= 1) settings.intervalSec = iSec;
+    var epChecked = !!$('endpoints').checked;
+    if (settings.strategy === 'quiet') settings.quietAddEndpoints = epChecked;
+    else if (settings.strategy === 'interval') settings.intervalAddEndpoints = epChecked;
 
-    var iStart = parseInt(intervalStartInput.value, 10);
-    if (Number.isFinite(iStart) && iStart >= 0) settings.intervalStartSec = iStart;
+    var iSec = parseInt($('every').value, 10);
+    if (Number.isFinite(iSec) && iSec >= 15 && iSec <= 1800) settings.intervalSec = iSec;
 
-    settings.intervalAvoidExisting = !!intervalAvoidExistingCb.checked;
-    settings.intervalAddEndpoints = !!intervalAddEndpointsCb.checked;
+    var iStart = parseInt($('start').value, 10);
+    if (Number.isFinite(iStart) && iStart >= 0 && iStart <= 86400) settings.intervalStartSec = iStart;
 
-    settings.cleanupFlaggedOnly = !!cleanupFlaggedOnlyCb.checked;
-    var cGap = parseInt(cleanupMinGapInput.value, 10);
-    if (Number.isFinite(cGap) && cGap >= 1) settings.cleanupMinGapSec = cGap;
+    settings.intervalAvoidExisting = !!$('avoid').checked;
 
-    var pMs = parseInt(pacingMsInput.value, 10);
-    if (Number.isFinite(pMs) && pMs >= 50) settings.pacingMs = Math.min(2000, pMs);
+    var cGap = parseInt($('gap').value, 10);
+    if (Number.isFinite(cGap) && cGap >= 5 && cGap <= 600) settings.cleanupMinGapSec = cGap;
 
-    syncPresetHighlight();
-    updatePacingReadout();
-    syncCleanupVisibility();
+    var pMs = parseInt($('pace').value, 10);
+    if (Number.isFinite(pMs) && pMs >= 50 && pMs <= 2000) settings.pacingMs = pMs;
+
+    var fromRaw = $('from').value.trim();
+    var toRaw = $('to').value.trim();
+    if (!fromRaw && !toRaw) {
+      settings.sponsorStartSec = null;
+      settings.sponsorEndSec = null;
+    } else {
+      var sSec = Planner.parseTimestampSec(fromRaw);
+      var eSec = Planner.parseTimestampSec(toRaw);
+      if (sSec !== null && eSec !== null && eSec > sSec) {
+        settings.sponsorStartSec = sSec;
+        settings.sponsorEndSec = eSec;
+      }
+    }
   }
 
-  function applySettingsToControls() {
-    quietMinGapInput.value = String(settings.quietMinGapSec);
-    quietMinDurationInput.value = String(settings.quietMinSilenceMs / 1000);
-    quietAddEndpointsCb.checked = !!settings.quietAddEndpoints;
+  function applySettingsToControls(preserveFocused) {
+    var focused = preserveFocused ? document.activeElement : null;
 
-    intervalSecInput.value = String(settings.intervalSec);
-    intervalStartInput.value = String(settings.intervalStartSec);
-    intervalAvoidExistingCb.checked = !!settings.intervalAvoidExisting;
-    intervalAddEndpointsCb.checked = !!settings.intervalAddEndpoints;
+    function setVal(id, next) {
+      var el = $(id);
+      if (el && el !== focused) el.value = next;
+    }
 
-    cleanupFlaggedOnlyCb.checked = !!settings.cleanupFlaggedOnly;
-    cleanupMinGapInput.value = String(settings.cleanupMinGapSec);
+    setVal('minGap', String(settings.quietMinGapSec));
+    setVal('silence', String(settings.quietMinSilenceMs / 1000));
+    setVal('every', String(settings.intervalSec));
+    setVal('start', String(settings.intervalStartSec));
+    setVal('gap', String(settings.cleanupMinGapSec));
+    setVal('pace', String(settings.pacingMs));
 
-    pacingMsInput.value = String(settings.pacingMs);
+    $('avoid').checked = !!settings.intervalAvoidExisting;
 
-    syncPresetHighlight();
-    updatePacingReadout();
-    syncCleanupVisibility();
-    activateTab(settings.strategy || 'quiet');
+    var spStartText = settings.sponsorStartSec != null ? Slots.formatMs(settings.sponsorStartSec * 1000, false) : '';
+    var spEndText = settings.sponsorEndSec != null ? Slots.formatMs(settings.sponsorEndSec * 1000, false) : '';
+    setVal('from', spStartText);
+    setVal('to', spEndText);
+
+    var bufSec = settings.sponsorBufferSec != null ? settings.sponsorBufferSec : 35;
+    setText('sponsorBufNote', bufSec + 's buffer on both sides');
+
+    syncStrategyUI();
+  }
+
+  function syncStrategyUI() {
+    var strategy = settings.strategy || 'quiet';
+    var curve = activeCurveKey();
+    var method = settings.cleanupFlaggedOnly ? 'flagged' : 'spacing';
+
+    press('tab', strategy);
+    press('curve', curve);
+    press('method', method);
+
+    show('quiet', strategy === 'quiet');
+    show('interval', strategy === 'interval');
+    show('cleanup', strategy === 'cleanup');
+    show('endLabel', strategy !== 'cleanup');
+    show('endsOnly', strategy === 'interval');
+    show('spacing', method === 'spacing');
+    show('sponsor', strategy !== 'cleanup');
+    show('customQuiet', strategy === 'quiet');
+
+    $('endpoints').checked = strategy === 'quiet' ? !!settings.quietAddEndpoints : !!settings.intervalAddEndpoints;
+    $('quiet').classList.toggle('custom', curve === 'custom');
+
+    var gapDisplay = $('minGap').value.trim() || String(settings.quietMinGapSec);
+    setText('curveInfo', curve === 'custom' ? ('Custom · ' + gapDisplay + 's') : (CURVE_DESCRIPTIONS[curve] || ''));
+    setText(
+      'curveHint',
+      curve === 'custom'
+        ? ('Using a custom gap of ' + gapDisplay + 's. Select a guide curve to reset.')
+        : 'Finds pauses within 15s of each target and avoids existing slots.'
+    );
   }
 
   function saveNow() {
@@ -196,7 +356,7 @@
   function loadSettings(done) {
     var store = syncStorage();
     if (!store) {
-      applySettingsToControls();
+      applySettingsToControls(false);
       return done();
     }
     store.get([SETTINGS_V2_KEY, LEGACY_SETTINGS_KEY], function (items) {
@@ -208,42 +368,22 @@
           saveNow();
         }
       }
-      applySettingsToControls();
+      applySettingsToControls(false);
       done();
     });
   }
 
-  [
-    quietMinGapInput, quietMinDurationInput, quietAddEndpointsCb,
-    intervalSecInput, intervalStartInput, intervalAvoidExistingCb, intervalAddEndpointsCb,
-    cleanupFlaggedOnlyCb, cleanupMinGapInput, pacingMsInput,
-  ].forEach(function (el) {
-    if (!el) return;
-    var onChange = function () {
-      readControlsIntoSettings();
-      scheduleSave();
-      schedulePreview();
-    };
-    el.addEventListener('input', onChange);
-    el.addEventListener('change', onChange);
-  });
-
-  document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'hidden') flushPendingSave();
-  });
-  window.addEventListener('pagehide', flushPendingSave);
-
   // ─── Config & Live Preview ───────────────────────────────────
 
   function buildConfig(strategyOverride) {
-    readControlsIntoSettings();
     var strategy = strategyOverride || settings.strategy || 'quiet';
+    var pacing = settings.pacingMs || 50;
     if (strategy === 'cleanup') {
       return {
         strategy: 'cleanup',
-        flaggedOnly: settings.cleanupFlaggedOnly,
+        flaggedOnly: !!settings.cleanupFlaggedOnly,
         minGapSec: settings.cleanupMinGapSec,
-        pacingMs: settings.pacingMs,
+        pacingMs: pacing,
       };
     }
     if (strategy === 'interval') {
@@ -251,15 +391,18 @@
         strategy: 'interval',
         intervalSec: settings.intervalSec,
         startSec: settings.intervalStartSec,
-        avoidExisting: settings.intervalAvoidExisting,
-        addEndpoints: settings.intervalAddEndpoints,
-        pacingMs: settings.pacingMs,
+        avoidExisting: !!settings.intervalAvoidExisting,
+        addEndpoints: !!settings.intervalAddEndpoints,
+        sponsorStartSec: settings.sponsorStartSec,
+        sponsorEndSec: settings.sponsorEndSec,
+        sponsorBufferSec: settings.sponsorBufferSec != null ? settings.sponsorBufferSec : 35,
+        pacingMs: pacing,
       };
     }
     if (strategy === 'endpoints') {
       return {
         strategy: 'endpoints',
-        pacingMs: settings.pacingMs,
+        pacingMs: pacing,
       };
     }
     var presetKey = settings.preset && Planner.CURVES[settings.preset] ? settings.preset : null;
@@ -268,166 +411,310 @@
       curve: presetKey,
       minGapSec: settings.quietMinGapSec,
       minSilenceMs: settings.quietMinSilenceMs,
-      addEndpoints: settings.quietAddEndpoints,
+      addEndpoints: !!settings.quietAddEndpoints,
       avoidExisting: true,
       sponsorStartSec: settings.sponsorStartSec,
       sponsorEndSec: settings.sponsorEndSec,
       sponsorBufferSec: settings.sponsorBufferSec != null ? settings.sponsorBufferSec : 35,
-      pacingMs: settings.pacingMs,
+      pacingMs: pacing,
     };
   }
 
-  var previewToken = 0;
-  var previewDebounce = null;
-
-  function setPreview(text, isWarn) {
-    previewEl.textContent = text || '';
-    previewEl.classList.toggle('warn', !!isWarn);
-    previewEl.style.display = text ? 'block' : 'none';
+  function renderDiffError(message) {
+    var diff = $('diff');
+    diff.className = 'error';
+    diff.title = '';
+    diff.textContent = message;
+    setText('apply', 'Check settings');
+    $('apply').disabled = true;
+    $('endsOnly').disabled = true;
   }
 
-  function updateActionLabels(res) {
+  function renderDiffPending(message) {
+    var diff = $('diff');
+    diff.className = 'pending';
+    diff.title = '';
+    diff.textContent = message;
+    $('apply').disabled = true;
+  }
+
+  function renderDiffResult(res) {
+    var diff = $('diff');
+    diff.textContent = '';
+
     if (!res || !res.ok) {
-      quietApplyBtn.textContent = 'Add Quiet Breaks';
-      intervalApplyBtn.textContent = 'Insert Ad Slots';
-      cleanupApplyBtn.textContent = 'Run Cleanup';
+      diff.className = 'error';
+      diff.title = '';
+      diff.textContent = (res && res.reason) || 'Preview unavailable';
+      var fallbackLabel = settings.strategy === 'cleanup'
+        ? 'Nothing to Remove'
+        : (settings.strategy === 'quiet' ? 'Add Quiet Breaks' : 'Insert Ad Slots');
+      setText('apply', fallbackLabel);
+      $('apply').disabled = true;
+      $('endsOnly').disabled = !isReady;
       return;
     }
-    if (res.strategy === 'quiet') {
-      quietApplyBtn.textContent = res.additionsCount > 0
-        ? ('Add ' + res.additionsCount + (res.additionsCount === 1 ? ' Quiet Break' : ' Quiet Breaks'))
-        : 'No Quiet Breaks to Add';
-    } else if (res.strategy === 'interval') {
-      intervalApplyBtn.textContent = res.additionsCount > 0
-        ? ('Add ' + res.additionsCount + (res.additionsCount === 1 ? ' Slot' : ' Slots'))
-        : 'No Slots to Add';
-    } else if (res.strategy === 'cleanup') {
-      cleanupApplyBtn.textContent = res.removalsCount > 0
-        ? ('Remove ' + res.removalsCount + (res.removalsCount === 1 ? ' Slot' : ' Slots'))
-        : 'Nothing to Remove';
+
+    var isCleanup = res.strategy === 'cleanup';
+    diff.className = isCleanup ? 'remove' : '';
+
+    function appendSep() {
+      var sep = document.createElement('span');
+      sep.className = 'sep';
+      sep.textContent = '·';
+      diff.appendChild(sep);
     }
+
+    function appendSpan(text) {
+      var span = document.createElement('span');
+      span.textContent = text;
+      diff.appendChild(span);
+    }
+
+    var strong = document.createElement('strong');
+    if (isCleanup) {
+      strong.textContent = res.removalsCount + ' to remove';
+      diff.appendChild(strong);
+      appendSep();
+      appendSpan((res.stats ? res.stats.keeping : Math.max(0, res.existingCount - res.removalsCount)) + ' kept');
+      appendSep();
+      appendSpan(res.existingCount + ' total');
+      diff.title = '';
+
+      var cleanNoun = settings.cleanupFlaggedOnly ? 'Flagged Slot' : 'Slot';
+      setText('apply', res.removalsCount > 0 ? ('Remove ' + pluralize(res.removalsCount, cleanNoun)) : 'Nothing to Remove');
+      $('apply').disabled = !(res.removalsCount > 0);
+    } else {
+      strong.textContent = res.additionsCount + ' proposed';
+      diff.appendChild(strong);
+      appendSep();
+      appendSpan(res.existingCount + ' existing');
+      appendSep();
+      appendSpan(res.skippedCount + ' skipped');
+      diff.title = res.skippedDetail ? ('Skipped: ' + res.skippedDetail) : '';
+
+      var addNoun = res.strategy === 'quiet' ? 'Quiet Break' : 'Slot';
+      setText('apply', res.additionsCount > 0 ? ('Add ' + pluralize(res.additionsCount, addNoun)) : 'No Slots to Add');
+      $('apply').disabled = !(res.additionsCount > 0);
+    }
+
+    $('endsOnly').disabled = !isReady;
   }
 
   function requestPreview() {
     var busy = runState && runState.state !== 'idle';
-    if (!isReady || !activeTabId || busy) {
-      setPreview('');
+    var check = validateControls();
+    if (!check.ok) {
+      lastPreview = null;
+      renderDiffError(check.error);
       return;
     }
-    var config = buildConfig();
-    if (config.strategy === 'quiet') setPreview('Analyzing audio waveform...');
-    var token = ++previewToken;
 
+    if (!isReady || !activeTabId || busy) {
+      $('apply').disabled = true;
+      $('endsOnly').disabled = true;
+      return;
+    }
+
+    var config = buildConfig();
+    if (config.strategy === 'quiet' && (!lastPreview || lastPreview.strategy !== 'quiet')) {
+      renderDiffPending('Analyzing audio waveform...');
+    }
+
+    var token = ++previewToken;
     chrome.tabs.sendMessage(activeTabId, { type: 'preview', config: config }, function (res) {
       if (token !== previewToken) return;
       if (chrome.runtime.lastError || !res) {
-        setPreview('');
+        lastPreview = null;
+        renderDiffResult({ ok: false, reason: 'Could not reach YouTube Studio editor.' });
         return;
       }
-      updateActionLabels(res);
-      if (!res.ok) {
-        setPreview(res.reason || 'Preview unavailable', true);
-        return;
-      }
-      if (res.strategy === 'cleanup') {
-        setPreview(
-          res.removalsCount + ' to remove · ' + res.stats.keeping + ' kept · ' + res.existingCount + ' total'
-        );
-      } else {
-        var line = res.additionsCount + ' proposed · ' + res.existingCount + ' existing';
-        if (res.skippedCount > 0) {
-          line += ' · ' + res.skippedCount + ' skipped';
-          if (res.skippedDetail) line += ' (' + res.skippedDetail + ')';
-        }
-        setPreview(line);
-      }
+      lastPreview = res;
+      renderDiffResult(res);
     });
   }
 
-  function schedulePreview() {
+  function schedulePreview(delayMs) {
     clearTimeout(previewDebounce);
-    previewDebounce = setTimeout(requestPreview, 280);
+    var check = validateControls();
+    if (!check.ok) {
+      lastPreview = null;
+      renderDiffError(check.error);
+      return;
+    }
+    previewDebounce = setTimeout(requestPreview, delayMs != null ? delayMs : 220);
   }
 
-  // ─── Status, Progress & Logging ──────────────────────────────
+  // ─── Status, Queue & Progress Rendering ──────────────────────
 
-  function syncRunControls(rs) {
-    runState = rs || { state: 'idle', canRevert: false };
-    var busy = runState.state !== 'idle';
+  function renderPauseButton(paused, stopping) {
+    var btn = $('pause');
+    btn.textContent = '';
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', paused ? '#icon-play' : '#icon-pause');
+    svg.appendChild(use);
+    btn.appendChild(svg);
+    btn.appendChild(document.createTextNode(paused ? 'Resume' : 'Pause'));
+    btn.disabled = stopping;
+  }
+
+  function renderRunView() {
     var paused = runState.state === 'paused';
+    var stopping = runState.state === 'stopping';
+    var done = runState.done || 0;
+    var total = runState.total || 0;
 
-    quietApplyBtn.disabled = !isReady || busy;
-    intervalApplyBtn.disabled = !isReady || busy;
-    endpointsBtn.disabled = !isReady || busy;
-    cleanupApplyBtn.disabled = !isReady || busy;
+    $('progress').classList.toggle('paused', paused);
 
-    revertBtn.style.display = (!busy && runState.canRevert) ? 'block' : 'none';
-    revertBtn.disabled = !isReady || busy;
-    if (focusStudioBtn) focusStudioBtn.style.display = isReady ? 'block' : 'none';
+    var verb = runState.mode === 'delete'
+      ? 'Removing Slots'
+      : (runState.mode === 'revert' ? 'Reverting Changes' : 'Adding Slots');
+    var prefix = stopping ? 'Stopping · ' : (paused ? 'Paused · ' : '');
+    setText('runTitle', prefix + verb);
+    setText('runCount', done + ' of ' + total);
+
+    var track = $('track');
+    track.setAttribute('aria-valuemax', String(total));
+    track.setAttribute('aria-valuenow', String(done));
+    var pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
+    $('fill').style.width = pct + '%';
+
+    var confirmedText = paused && runState.pauseReason
+      ? runState.pauseReason
+      : ((runState.confirmed || 0) + ' confirmed' + (runState.skipped ? (' · ' + runState.skipped + ' skipped') : ''));
+    setText('confirmed', confirmedText);
+    setText('runTime', Number.isFinite(runState.currentTimeMs) ? Slots.formatMs(runState.currentTimeMs, false) : '');
+
+    renderPauseButton(paused, stopping);
+    $('stop').disabled = stopping;
+    setText('stopLabel', stopping ? 'Stopping...' : 'Stop');
+  }
+
+  function renderQueueCard() {
+    var hasQueue = !!(queueState && queueState.summary && queueState.summary.active && queueState.current);
+    var busy = runState && runState.state !== 'idle';
+    show('queue', hasQueue && !busy);
+    if (!hasQueue) return;
+
+    setText('queueCount', queueState.summary.currentNum + ' of ' + queueState.summary.eligible);
+    setText('video', queueState.current.title || queueState.current.videoId || '');
+    setText('next', queueState.summary.remaining > 1 ? 'Next Video' : 'Finish Queue');
+  }
+
+  function renderOfflineView() {
+    var disabled = statusReason && statusReason.toLowerCase().indexOf('disabled') !== -1;
+    var statusEl = $('status');
+    statusEl.classList.add('off');
+    statusEl.title = statusReason || '';
+
+    if (!isOnStudioTab) {
+      statusEl.textContent = 'Not on Studio';
+      setText('offlineTitle', 'Open a video in YouTube Studio');
+      var body = $('offlineBody');
+      body.textContent = '';
+      body.appendChild(document.createTextNode('Under Monetization, select '));
+      var strong = document.createElement('strong');
+      strong.textContent = 'Manage mid-rolls';
+      body.appendChild(strong);
+      body.appendChild(document.createTextNode('. Then open this popup again to review ad slots.'));
+      show('openStudio', true);
+    } else if (disabled) {
+      statusEl.textContent = 'Editor disabled';
+      setText('offlineTitle', 'Mid-roll editor unavailable');
+      setText('offlineBody', statusReason);
+      show('openStudio', false);
+    } else {
+      statusEl.textContent = 'Editor closed';
+      setText('offlineTitle', 'Open Manage mid-rolls');
+      var body2 = $('offlineBody');
+      body2.textContent = '';
+      body2.appendChild(document.createTextNode('Under Monetization, select '));
+      var strong2 = document.createElement('strong');
+      strong2.textContent = 'Manage mid-rolls';
+      body2.appendChild(strong2);
+      body2.appendChild(document.createTextNode('. Then open this popup again to review ad slots.'));
+      show('openStudio', false);
+    }
+  }
+
+  function render() {
+    if (!isReady) {
+      show('connected', false);
+      show('offline', true);
+      renderOfflineView();
+      return;
+    }
+
+    var statusEl = $('status');
+    statusEl.classList.remove('off');
+    statusEl.textContent = 'Editor open';
+    statusEl.title = statusReason || '';
+
+    show('offline', false);
+    show('connected', true);
+
+    var busy = runState && runState.state !== 'idle';
+    show('progress', busy);
+    show('configure', !busy);
+    show('revert', !busy && !!runState.canRevert);
+    renderQueueCard();
 
     if (busy) {
-      setPreview('');
-      progressBar.style.display = 'block';
-      var verb = runState.mode === 'delete' ? 'Removing' : runState.mode === 'revert' ? 'Reverting' : 'Adding';
-      var tsNote = Number.isFinite(runState.currentTimeMs) ? (' · ' + Slots.formatMs(runState.currentTimeMs, true)) : '';
-      progressTitle.textContent = (paused ? 'Paused: ' : (verb + ' ')) +
-        Math.min(runState.done + (paused ? 0 : 1), runState.total || 0) + ' of ' + (runState.total || 0) + tsNote;
-      progressSub.textContent = paused && runState.pauseReason
-        ? runState.pauseReason
-        : (runState.confirmed + ' confirmed' + (runState.skipped ? (' · ' + runState.skipped + ' skipped') : ''));
-      pauseBtn.textContent = paused ? 'Resume' : 'Pause';
-      pauseBtn.disabled = runState.state === 'stopping';
-      stopBtn.disabled = runState.state === 'stopping';
-      stopBtn.textContent = runState.state === 'stopping' ? 'Stopping...' : 'Stop';
+      if (!$('details').hidden) setDisclosure('customize', 'details', false);
+      renderRunView();
     } else {
-      progressBar.style.display = 'none';
-      schedulePreview();
+      syncStrategyUI();
+      schedulePreview(80);
     }
   }
 
-  function setStatus(ready, text, rs) {
+  function updateRunState(nextState, fromDoneEvent) {
+    var next = nextState || { state: 'idle', canRevert: false };
+    var wasBusy = prevRunStateName !== 'idle';
+    var isBusy = next.state !== 'idle';
+    runState = next;
+    prevRunStateName = next.state;
+
+    if (wasBusy && !isBusy && fromDoneEvent) {
+      var summaryEntry = null;
+      for (var i = logEntries.length - 1; i >= 0; i--) {
+        var t = logEntries[i].text;
+        if (t && t.indexOf('===') !== 0) {
+          summaryEntry = t;
+          break;
+        }
+      }
+      if (summaryEntry) showNotice(summaryEntry);
+    }
+
+    render();
+  }
+
+  function setStatus(ready, reason, rs, durSec) {
     isReady = !!ready;
-    statusDot.className = isReady ? 'ready' : 'not-ready';
-    statusText.textContent = text || (isReady ? 'Ready' : 'Not ready');
-    syncRunControls(rs || runState);
-  }
-
-  function appendLog(text, level) {
-    var entry = document.createElement('div');
-    entry.className = 'log-entry ' + (level || 'info');
-    entry.textContent = text;
-    logArea.appendChild(entry);
-    logArea.scrollTop = logArea.scrollHeight;
-  }
-
-  function clearLog() {
-    logArea.innerHTML = '';
-    summaryEl.style.display = 'none';
-    summaryEl.textContent = '';
-  }
-
-  function restoreLogs(entries) {
-    if (!Array.isArray(entries) || !entries.length) return;
-    logArea.innerHTML = '';
-    for (var i = 0; i < entries.length; i++) {
-      appendLog(entries[i].text, entries[i].level);
+    statusReason = reason || '';
+    if (typeof durSec === 'number' && durSec > 0) {
+      videoDurationSec = durSec;
     }
+    if (rs) {
+      runState = rs;
+      prevRunStateName = rs.state || 'idle';
+    }
+    render();
   }
 
   // ─── Tab Connection & Re-injection ───────────────────────────
-
-  var PING_ATTEMPTS = 3;
-  var PING_GAP_MS = 300;
-  var POST_INJECT_WAIT_MS = 400;
-  var NOT_READY_MSG = "Open a video's monetization editor to use this extension.";
-  var injectedOnce = false;
 
   function queryActiveTab(callback) {
     chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
       if (tabs && tabs[0]) {
         activeTabId = tabs[0].id;
+        isOnStudioTab = !!(tabs[0].url && tabs[0].url.indexOf('https://studio.youtube.com/') === 0);
         callback(tabs[0]);
       } else {
+        isOnStudioTab = false;
         setStatus(false, 'No active tab');
       }
     });
@@ -443,21 +730,21 @@
     pingOnce(tabId, function (ok) {
       if (ok) return cb(true);
       if (attemptsLeft <= 1) return cb(false);
-      setTimeout(function () { pingWithRetries(tabId, attemptsLeft - 1, cb); }, PING_GAP_MS);
+      setTimeout(function () {
+        pingWithRetries(tabId, attemptsLeft - 1, cb);
+      }, PING_GAP_MS);
     });
   }
 
   function refreshQueueCard(tabId) {
-    if (!queueCard || !tabId) return;
+    if (!tabId) return;
     chrome.tabs.sendMessage(tabId, { type: 'getQueue' }, function (res) {
-      if (chrome.runtime.lastError || !res || !res.summary || !res.summary.active || !res.current) {
-        queueCard.style.display = 'none';
-        return;
+      if (chrome.runtime.lastError || !res) {
+        queueState = null;
+      } else {
+        queueState = res;
       }
-      queueCard.style.display = 'block';
-      queueTitle.textContent = 'Guided Queue ' + res.summary.currentNum + ' of ' + res.summary.eligible;
-      queueSub.textContent = res.current.title + ' (click Continue & Save first)';
-      queueNextBtn.textContent = res.summary.remaining > 1 ? 'Next Video' : 'Finish';
+      renderQueueCard();
     });
   }
 
@@ -468,15 +755,14 @@
         return;
       }
       if (res.logs) restoreLogs(res.logs);
-      setStatus(res.ready, res.reason, res.runState);
+      setStatus(res.ready, res.reason, res.runState, res.durationSec);
       refreshQueueCard(tabId);
     });
   }
 
   function tryReinjectThenPing(tab) {
-    var isStudio = tab.url && tab.url.indexOf('https://studio.youtube.com/') === 0;
-    if (injectedOnce || !isStudio || !chrome.scripting || !chrome.scripting.executeScript) {
-      setStatus(false, NOT_READY_MSG);
+    if (injectedOnce || !isOnStudioTab || !chrome.scripting || !chrome.scripting.executeScript) {
+      setStatus(false, '');
       return;
     }
     injectedOnce = true;
@@ -507,16 +793,20 @@
       setTimeout(function () {
         pingWithRetries(tab.id, PING_ATTEMPTS, function (ok) {
           if (ok) onPingSucceeded(tab.id);
-          else setStatus(false, NOT_READY_MSG);
+          else setStatus(false, '');
         });
       }, POST_INJECT_WAIT_MS);
     }).catch(function () {
-      setStatus(false, NOT_READY_MSG);
+      setStatus(false, '');
     });
   }
 
   function pingContentScript() {
     queryActiveTab(function (tab) {
+      if (!isOnStudioTab) {
+        setStatus(false, '');
+        return;
+      }
       pingWithRetries(tab.id, PING_ATTEMPTS, function (ok) {
         if (ok) onPingSucceeded(tab.id);
         else tryReinjectThenPing(tab);
@@ -524,114 +814,232 @@
     });
   }
 
-  chrome.runtime.onMessage.addListener(function (msg) {
-    if (!msg) return;
-    if (msg.type === 'status') {
-      setStatus(msg.ready, msg.info, msg.runState);
-    } else if (msg.type === 'log') {
-      appendLog(msg.text, msg.level);
-    } else if (msg.type === 'summary') {
-      summaryEl.textContent = 'Found ' + msg.found + ' | Keeping ' + msg.keeping + ' | Removing ' + msg.deleting;
-      summaryEl.style.display = 'block';
-    } else if (msg.type === 'progress') {
-      syncRunControls(msg.progress);
-    } else if (msg.type === 'done') {
-      syncRunControls(msg.runState || { state: 'idle', canRevert: false });
+  // ─── Event Wiring ────────────────────────────────────────────
+
+  all('[data-tab]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      settings.strategy = btn.dataset.tab;
+      syncStrategyUI();
+      scheduleSave();
+      requestPreview();
+    });
+  });
+
+  all('[data-curve]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var curveKey = btn.dataset.curve;
+      var preset = Planner.PRESETS[curveKey];
+      if (!preset) return;
+      settings.preset = curveKey;
+      settings.quietMinGapSec = preset.minGapSec;
+      settings.quietMinSilenceMs = preset.minSilenceMs;
+      $('minGap').value = String(preset.minGapSec);
+      $('silence').value = String(preset.minSilenceMs / 1000);
+      syncStrategyUI();
+      scheduleSave();
+      requestPreview();
+    });
+  });
+
+  all('[data-method]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      settings.cleanupFlaggedOnly = btn.dataset.method === 'flagged';
+      syncStrategyUI();
+      scheduleSave();
+      requestPreview();
+    });
+  });
+
+  all('input').forEach(function (input) {
+    var onEdit = function () {
+      readControlsIntoSettings(input.id);
+      syncStrategyUI();
+      var check = validateControls();
+      if (check.ok) {
+        scheduleSave();
+        schedulePreview(220);
+      } else {
+        lastPreview = null;
+        renderDiffError(check.error);
+      }
+    };
+    input.addEventListener('input', onEdit);
+    input.addEventListener('change', onEdit);
+  });
+
+  $('clear').addEventListener('click', function () {
+    $('from').value = '';
+    $('to').value = '';
+    settings.sponsorStartSec = null;
+    settings.sponsorEndSec = null;
+    saveNow();
+    requestPreview();
+    $('from').focus();
+  });
+
+  $('customize').addEventListener('click', function () {
+    var open = $('details').hidden;
+    if (open) setLogsOpen(false);
+    setDisclosure('customize', 'details', open);
+  });
+
+  $('logs').addEventListener('click', function () {
+    setLogsOpen($('history').hidden);
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (!$('details').hidden) {
+      e.preventDefault();
+      setDisclosure('customize', 'details', false);
+      $('customize').focus();
+    } else if (!$('history').hidden) {
+      e.preventDefault();
+      setLogsOpen(false);
+      $('logs').focus();
     }
   });
 
-  // ─── Action Handlers ─────────────────────────────────────────
+  $('openStudio').addEventListener('click', function () {
+    chrome.tabs.create({ url: 'https://studio.youtube.com' }, function () {
+      void chrome.runtime.lastError;
+      window.close();
+    });
+  });
+
+  $('inspect').addEventListener('click', function () {
+    if (!activeTabId) return;
+    chrome.tabs.sendMessage(activeTabId, { type: 'focusEmbedded' }, function () {
+      void chrome.runtime.lastError;
+      window.close();
+    });
+  });
 
   function startApply(strategyOverride) {
     if (!isReady || !activeTabId) return;
-    clearLog();
+    var check = validateControls();
+    if (!check.ok) {
+      renderDiffError(check.error);
+      return;
+    }
+    flushPendingSave();
+    showNotice('');
+    setDisclosure('customize', 'details', false);
+
     var config = buildConfig(strategyOverride);
-    chrome.tabs.sendMessage(activeTabId, { type: 'apply', config: config }, function (response) {
-      if (chrome.runtime.lastError || !response || !response.started) {
-        var errMsg = response ? response.reason : (chrome.runtime.lastError ? chrome.runtime.lastError.message : 'no response');
+    chrome.tabs.sendMessage(activeTabId, { type: 'apply', config: config }, function (res) {
+      if (chrome.runtime.lastError || !res || !res.started) {
+        var errMsg = res ? res.reason : (chrome.runtime.lastError ? chrome.runtime.lastError.message : 'no response');
         appendLog('Failed to start: ' + errMsg, 'error');
-        syncRunControls({ state: 'idle', canRevert: runState.canRevert });
+        showNotice('Failed to start: ' + errMsg);
+        updateRunState({ state: 'idle', canRevert: runState.canRevert }, false);
+      } else {
+        setLogsOpen(true);
       }
     });
   }
 
-  quietApplyBtn.addEventListener('click', function () { startApply('quiet'); });
-  intervalApplyBtn.addEventListener('click', function () { startApply('interval'); });
-  endpointsBtn.addEventListener('click', function () { startApply('endpoints'); });
-  cleanupApplyBtn.addEventListener('click', function () { startApply('cleanup'); });
+  $('apply').addEventListener('click', function () {
+    startApply(settings.strategy);
+  });
 
-  if (queueNextBtn) {
-    queueNextBtn.addEventListener('click', function () {
-      if (!activeTabId) return;
-      chrome.tabs.sendMessage(activeTabId, { type: 'nextQueue' }, function () {
-        void chrome.runtime.lastError;
-        window.close();
-      });
-    });
-  }
-  if (queueSkipBtn) {
-    queueSkipBtn.addEventListener('click', function () {
-      if (!activeTabId) return;
-      chrome.tabs.sendMessage(activeTabId, { type: 'skipQueue' }, function () {
-        void chrome.runtime.lastError;
-        window.close();
-      });
-    });
-  }
-  if (queueClearBtn) {
-    queueClearBtn.addEventListener('click', function () {
-      if (!activeTabId) return;
-      chrome.tabs.sendMessage(activeTabId, { type: 'clearQueue' }, function () {
-        void chrome.runtime.lastError;
-        queueCard.style.display = 'none';
-      });
-    });
-  }
+  $('endsOnly').addEventListener('click', function () {
+    startApply('endpoints');
+  });
 
-  pauseBtn.addEventListener('click', function () {
+  $('pause').addEventListener('click', function () {
     if (!activeTabId) return;
     var action = runState.state === 'paused' ? 'resume' : 'pause';
     chrome.tabs.sendMessage(activeTabId, { type: action }, function (res) {
       void chrome.runtime.lastError;
-      if (res && res.runState) syncRunControls(res.runState);
+      if (res && res.runState) updateRunState(res.runState, false);
     });
   });
 
-  stopBtn.addEventListener('click', function () {
+  $('stop').addEventListener('click', function () {
     if (!activeTabId) return;
-    stopBtn.disabled = true;
-    stopBtn.textContent = 'Stopping...';
+    $('stop').disabled = true;
+    setText('stopLabel', 'Stopping...');
     chrome.tabs.sendMessage(activeTabId, { type: 'stop' }, function (res) {
       void chrome.runtime.lastError;
-      if (res && res.runState) syncRunControls(res.runState);
+      if (res && res.runState) updateRunState(res.runState, false);
     });
   });
 
-  revertBtn.addEventListener('click', function () {
+  $('revert').addEventListener('click', function () {
     if (!isReady || !activeTabId) return;
+    flushPendingSave();
     var config = buildConfig();
     chrome.tabs.sendMessage(activeTabId, { type: 'revert', config: config }, function (res) {
       if (chrome.runtime.lastError || !res || !res.started) {
         var errMsg = res ? res.reason : (chrome.runtime.lastError ? chrome.runtime.lastError.message : 'no response');
         appendLog('Could not revert: ' + errMsg, 'warn');
+        showNotice('Could not revert: ' + errMsg);
+      } else {
+        setLogsOpen(true);
       }
     });
   });
 
-  if (focusStudioBtn) {
-    focusStudioBtn.addEventListener('click', function () {
-      if (!activeTabId) return;
-      chrome.tabs.sendMessage(activeTabId, { type: 'focusEmbedded' }, function () {
-        void chrome.runtime.lastError;
-        window.close();
-      });
+  $('next').addEventListener('click', function () {
+    if (!activeTabId) return;
+    chrome.tabs.sendMessage(activeTabId, { type: 'nextQueue' }, function () {
+      void chrome.runtime.lastError;
+      window.close();
+    });
+  });
+
+  $('skip').addEventListener('click', function () {
+    if (!activeTabId) return;
+    chrome.tabs.sendMessage(activeTabId, { type: 'skipQueue' }, function () {
+      void chrome.runtime.lastError;
+      window.close();
+    });
+  });
+
+  $('end').addEventListener('click', function () {
+    if (!activeTabId) return;
+    chrome.tabs.sendMessage(activeTabId, { type: 'clearQueue' }, function () {
+      void chrome.runtime.lastError;
+      queueState = null;
+      renderQueueCard();
+      showNotice('Guided Queue ended.');
+    });
+  });
+
+  // ─── Runtime Messages & Storage Sync ─────────────────────────
+
+  chrome.runtime.onMessage.addListener(function (msg) {
+    if (!msg) return;
+    if (msg.type === 'status') {
+      setStatus(msg.ready, msg.info, msg.runState, msg.durationSec);
+    } else if (msg.type === 'log') {
+      appendLog(msg.text, msg.level);
+    } else if (msg.type === 'progress') {
+      updateRunState(msg.progress, false);
+    } else if (msg.type === 'done') {
+      updateRunState(msg.runState || { state: 'idle', canRevert: false }, true);
+    }
+  });
+
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener(function (changes, area) {
+      if (area !== 'sync' || !changes[SETTINGS_V2_KEY]) return;
+      var next = changes[SETTINGS_V2_KEY].newValue;
+      if (!next || typeof next !== 'object') return;
+      var merged = Object.assign({}, Planner.DEFAULT_SETTINGS, next);
+      if (JSON.stringify(merged) === JSON.stringify(settings)) return;
+      settings = merged;
+      applySettingsToControls(true);
+      schedulePreview(150);
     });
   }
 
-  document.getElementById('done-btn').addEventListener('click', function () {
-    flushPendingSave();
-    window.close();
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') flushPendingSave();
   });
+  window.addEventListener('pagehide', flushPendingSave);
 
+  renderHistory();
   loadSettings(pingContentScript);
 })();
