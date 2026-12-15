@@ -176,4 +176,20 @@ describe('planner', () => {
     assert.ok(plan.additions[2].timeMs >= 316100 && plan.additions[2].timeMs <= 317100);
     assert.ok(plan.skipped.some(s => s.category === 'sponsor_exclusion'));
   });
+
+  it('places start endpoint at 00:01 (1000ms) to avoid Studio stripping 0:00 on Save, and dedupes existing 0:00', () => {
+    const emptySnap = Slots.normalizeSnapshot({ durationMs: 600000, renderData: [] });
+    const ep = Planner.buildPlan(emptySnap, null, { strategy: 'endpoints' });
+    assert.equal(ep.ok, true);
+    assert.deepEqual(ep.additions.map(a => a.timeMs), [1000, 599000]);
+
+    // If a video already has a saved 0:00 slot, do not add a duplicate at 0:01
+    const hasZero = Slots.normalizeSnapshot({
+      durationMs: 600000,
+      renderData: [{ placementTimeMs: 0, type: 'manual', manualMidrollQualityDisplayType: 'unknown' }],
+    });
+    const ep2 = Planner.buildPlan(hasZero, null, { strategy: 'endpoints' });
+    assert.equal(ep2.ok, true);
+    assert.deepEqual(ep2.additions.map(a => a.timeMs), [599000]);
+  });
 });
