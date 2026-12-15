@@ -17,9 +17,12 @@
   var Slots = window.MidRollSlots;
   var Audio = window.MidRollAudio;
   var Planner = window.MidRollPlanner;
+  var Healer = window.MidRollHealer;
   var Executor = window.MidRollExecutor;
   var TimelineOverlay = window.MidRollTimelineOverlay;
   var StudioUI = window.MidRollStudioUI;
+  var Queue = window.MidRollQueue;
+  var QueueUI = window.MidRollQueueUI;
 
   var PREFIX = '[MidRollMgr]';
   var PROTOCOL_VERSION = 2;
@@ -100,10 +103,32 @@
     var st = strategyOverride || s.strategy || 'quiet';
     var pacing = s.pacingMs || 50;
     if (st === 'cleanup') {
+      if (s.cleanupMode === 'heal') {
+        return {
+          strategy: 'heal',
+          minGapSec: s.cleanupMinGapSec || 30,
+          minSilenceMs: s.quietMinSilenceMs || 500,
+          sponsorStartSec: s.sponsorStartSec,
+          sponsorEndSec: s.sponsorEndSec,
+          sponsorBufferSec: s.sponsorBufferSec != null ? s.sponsorBufferSec : 35,
+          pacingMs: pacing,
+        };
+      }
       return {
         strategy: 'cleanup',
-        flaggedOnly: !!s.cleanupFlaggedOnly,
+        flaggedOnly: s.cleanupMode ? (s.cleanupMode === 'flagged') : !!s.cleanupFlaggedOnly,
         minGapSec: s.cleanupMinGapSec || 60,
+        pacingMs: pacing,
+      };
+    }
+    if (st === 'heal') {
+      return {
+        strategy: 'heal',
+        minGapSec: s.cleanupMinGapSec || 30,
+        minSilenceMs: s.quietMinSilenceMs || 500,
+        sponsorStartSec: s.sponsorStartSec,
+        sponsorEndSec: s.sponsorEndSec,
+        sponsorBufferSec: s.sponsorBufferSec != null ? s.sponsorBufferSec : 35,
         pacingMs: pacing,
       };
     }
@@ -153,6 +178,159 @@
       if (isVisible(panels[i])) return panels[i];
     }
     return panels[panels.length - 1];
+  }
+
+  function isOnContentListPage() {
+    return /^https:\/\/studio\.youtube\.com\/channel\/[^/]+\/videos/.test(location.href);
+  }
+
+  function localStorageArea() {
+    return (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) || null;
+  }
+
+  function loadGuidedQueue(cb) {
+    var store = localStorageArea();
+    if (!store || !Queue) { cb(null); return; }
+    store.get(Queue.QUEUE_STORAGE_KEY, function (items) {
+      if (chrome.runtime.lastError || !items) { cb(null); return; }
+      var q = items[Queue.QUEUE_STORAGE_KEY];
+      if (!q || Queue.isQueueExpired(q)) { cb(null); return; }
+      cb(q);
+    });
+  }
+
+  function saveGuidedQueue(q, cb) {
+    var store = localStorageArea();
+    if (!store || !Queue) { if (cb) cb(); return; }
+    if (!q || !q.active) {
+      store.remove(Queue.QUEUE_STORAGE_KEY, function () { void chrome.runtime.lastError; if (cb) cb(); });
+      return;
+    }
+    var payload = {};
+    payload[Queue.QUEUE_STORAGE_KEY] = q;
+    store.set(payload, function () { void chrome.runtime.lastError; if (cb) cb(); });
+  }
+
+  function readContentListRows() {
+    var rowEls = document.querySelectorAll('ytcp-video-row');
+    var all = [];
+    var selected = [];
+    for (var i = 0; i < rowEls.length; i++) {
+      var row = rowEls[i];
+      var link = row.querySelector('a[href*="/video/"]');
+      if (!link) continue;
+      var videoId = Queue.extractVideoIdFromHref(link.getAttribute('href') || link.href);
+      if (!videoId) continue;
+
+      var titleEl = row.querySelector('#video-title, a.video-title-link, [id*="title"]');
+      var title = (titleEl && titleEl.textContent ? titleEl.textContent.trim() : '') || videoId;
+
+      var durEl = row.querySelector('.label.ytcp-thumbnail, ytcp-thumbnail .label, [class*="duration"], .badge-shape-wiz__text');
+      var durationSec = durEl ? Queue.parseDurationTextToSec(durEl.textContent) : null;
+
+      var cb = row.querySelector('ytcp-checkbox-lit, [role="checkbox"], input[type="checkbox"]');
+      var isChecked = !!(cb && (
+        cb.checked === true ||
+        cb.hasAttribute('checked') ||
+        cb.getAttribute('aria-checked') === 'true'
+      ));
+
+      var item = { videoId: videoId, title: title, durationSec: durationSec };
+      all.push(item);
+      if (isChecked) selected.push(item);
+    }
+    return { all: all, selected: selected };
+  }
+
+  var queueUI = (Queue && QueueUI) ? QueueUI.createQueueUI({
+    onStartFromList: function (mode) {
+      var rows = readContentListRows();
+      var source = mode === 'selected' ? rows.selected : rows.all;
+      var q = Queue.createQueue(source);
+      var first = Queue.getCurrentItem(q);
+      if (!first) {
+        log('No eligible 8m+ videos found to queue.', 'warn');
+        return;
+      }
+      saveGuidedQueue(q, function () {
+        location.href = Queue.monetizationAdsUrl(first.videoId);
+      });
+    },
+    onResumeQueue: function () {
+      loadGuidedQueue(function (q) {
+        var cur = Queue.getCurrentItem(q);
+        if (cur) location.href = Queue.monetizationAdsUrl(cur.videoId);
+      });
+    },
+    onNext: function () {
+      advanceAndNavigate('done');
+    },
+    onSkip: function (reason) {
+      advanceAndNavigate('skipped', reason);
+    },
+    onClear: function () {
+      saveGuidedQueue(null, function () {
+        if (queueUI) queueUI.hide();
+      });
+    },
+  }) : null;
+
+  function advanceAndNavigate(outcome, reason) {
+    loadGuidedQueue(function (q) {
+      if (!q) {
+        if (queueUI) queueUI.hide();
+        return;
+      }
+      var res = Queue.advanceQueue(q, outcome, reason);
+      saveGuidedQueue(res.finished ? null : res.queue, function () {
+        if (res.finished || !res.nextItem) {
+          if (queueUI) queueUI.hide();
+          log('Guided Queue complete!', 'info');
+          return;
+        }
+        location.href = Queue.monetizationAdsUrl(res.nextItem.videoId);
+      });
+    });
+  }
+
+  function refreshGuidedQueueUI() {
+    if (!queueUI || !Queue) return;
+    if (isOnContentListPage()) {
+      var rows = readContentListRows();
+      var eligibleVisible = rows.all.filter(function (v) {
+        return v.durationSec === null || v.durationSec >= Queue.MIN_MIDROLL_DURATION_SEC;
+      }).length;
+      loadGuidedQueue(function (q) {
+        queueUI.renderContentListLauncher({
+          selectedCount: rows.selected.length,
+          eligibleVisibleCount: eligibleVisible,
+          hasActiveQueue: !!(q && q.active),
+        });
+      });
+      return;
+    }
+
+    loadGuidedQueue(function (q) {
+      if (!q || !q.active) {
+        queueUI.hide();
+        return;
+      }
+      var pageVideoId = Queue.extractVideoIdFromHref(location.href);
+      var synced = pageVideoId ? Queue.syncQueueToVideo(q, pageVideoId) : q;
+      if (synced !== q) saveGuidedQueue(synced);
+
+      var panel = findActivePanel();
+      var ineligibleReason = null;
+      if (lastSnapshot && lastSnapshot.editorDisabled) {
+        ineligibleReason = 'Mid-roll editor disabled on this video';
+      } else if (lastSnapshot && lastSnapshot.durationMs > 0 && lastSnapshot.durationMs < Queue.MIN_MIDROLL_DURATION_SEC * 1000) {
+        ineligibleReason = 'Under 8 minutes';
+      }
+      queueUI.renderActiveQueueBar(synced, {
+        editorOpen: !!panel,
+        ineligibleReason: ineligibleReason,
+      });
+    });
   }
 
   function isOnMonetizationPage() {
@@ -576,6 +754,7 @@
         if (studioUI) studioUI.unmount();
         if (timelineOverlay) timelineOverlay.hide('no_panel');
       }
+      refreshGuidedQueueUI();
       checkReadiness().then(function (state) {
         safeSendMessage({
           type: 'status',
@@ -645,6 +824,7 @@
     } catch (_) {}
     if (studioUI) studioUI.unmount();
     if (timelineOverlay) timelineOverlay.destroy();
+    if (queueUI) queueUI.hide();
     clearPendingBridgeRequests();
   };
 
@@ -677,13 +857,13 @@
 
     var strategy = (config && config.strategy) || 'quiet';
     var analysis = null;
-    if (strategy === 'quiet') {
+    if (strategy === 'quiet' || strategy === 'heal') {
       var envRes = await fetchEnvelope();
       if (!envRes.ok) {
-        return { snapshot: snap, analysis: null, plan: { ok: false, strategy: 'quiet', reason: envRes.reason } };
+        return { snapshot: snap, analysis: null, plan: { ok: false, strategy: strategy, reason: envRes.reason } };
       }
       analysis = Audio.analyzeEnvelope(envRes.envelope, {
-        minSilenceMs: config.minSilenceMs || 750,
+        minSilenceMs: config.minSilenceMs || 500,
       });
       if (!analysis.ok) {
         return {
@@ -691,13 +871,37 @@
           analysis: analysis,
           plan: {
             ok: false,
-            strategy: 'quiet',
+            strategy: strategy,
             reason: analysis.reason === 'flat_zero_waveform' || analysis.reason === 'flat_constant_waveform'
               ? 'Audio waveform has no dynamic range yet; use Intervals or wait for processing.'
               : analysis.reason,
           },
         };
       }
+    }
+
+    if (strategy === 'heal' && Healer) {
+      var healPlan = Healer.planHealFlaggedSlots(snap, analysis, config);
+      healPlan.strategy = 'heal';
+      healPlan.existingCount = snap.slots.length;
+      healPlan.additions = (healPlan.moves || []).map(function (m) {
+        return {
+          timeMs: m.toMs,
+          fromMs: m.fromMs,
+          toMs: m.toMs,
+          kind: 'heal',
+          score: m.score,
+          quietDurationMs: m.quietDurationMs,
+          edgeMarginMs: m.edgeMarginMs,
+          reason: m.reason,
+          move: m,
+        };
+      });
+      healPlan.removals = [];
+      healPlan.skipped = (healPlan.unhealable || []).map(function (u) {
+        return { timeMs: u.fromMs, reason: u.reason, category: 'unhealable' };
+      });
+      return { snapshot: snap, analysis: analysis, plan: healPlan };
     }
 
     var plan = Planner.buildPlan(snap, analysis, config);
@@ -737,7 +941,17 @@
 
       var excl = new Set(Array.isArray(config.excludedKeys) ? config.excludedKeys : []);
 
-      if (plan.strategy === 'cleanup') {
+      if (plan.strategy === 'heal') {
+        var moves = (plan.moves || []).filter(function (m) { return !excl.has('add:' + m.toMs); });
+        log('Found ' + plan.stats.flagged + ' flagged slots: ' + moves.length + ' healable, ' + plan.stats.unhealable + ' unhealable');
+        if (!moves.length) {
+          log('No flagged slots can be safely healed within +/-15s.');
+          log('=== Complete ===');
+          return;
+        }
+        var healRes = await executor.runHealMoves(moves, { pacingMs: config.pacingMs });
+        log('Healed ' + healRes.confirmed + '/' + healRes.total + ' flagged slots. Review and click Continue/Save in Studio.');
+      } else if (plan.strategy === 'cleanup') {
         var filteredRemovals = plan.removals.filter(function (r) { return !excl.has('rem:' + r.timeMs); });
         log('Found ' + plan.stats.found + ' slots: keeping ' + (plan.stats.found - filteredRemovals.length) + ', removing ' + filteredRemovals.length);
         safeSendMessage({
@@ -809,6 +1023,29 @@
       var ok = studioUI ? studioUI.focus() : false;
       sendResponse({ ok: ok });
       return;
+    }
+    if (msg.type === 'getQueue') {
+      loadGuidedQueue(function (q) {
+        sendResponse({ queue: q, summary: q ? Queue.getQueueSummary(q) : null, current: q ? Queue.getCurrentItem(q) : null });
+      });
+      return true;
+    }
+    if (msg.type === 'nextQueue') {
+      advanceAndNavigate('done');
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg.type === 'skipQueue') {
+      advanceAndNavigate('skipped', msg.reason || 'Skipped from popup');
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg.type === 'clearQueue') {
+      saveGuidedQueue(null, function () {
+        if (queueUI) queueUI.hide();
+        sendResponse({ ok: true });
+      });
+      return true;
     }
     if (msg.type === 'preview') {
       handlePreview(msg.config)

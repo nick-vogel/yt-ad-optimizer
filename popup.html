@@ -7,7 +7,7 @@
   <body>
     <div class="header-row">
       <h2>Mid-Roll Manager</h2>
-      <span class="version-pill">v2.2</span>
+      <span class="version-pill">v2.5</span>
     </div>
 
     <div id="status">
@@ -16,6 +16,16 @@
     </div>
 
     <button id="focus-studio-btn" class="secondary-btn" style="display: none" type="button">Open Embedded Inspector in Studio</button>
+
+    <div id="queue-card" style="display: none" class="customize-box">
+      <div id="queue-title" style="font-size: 12px; font-weight: 600; margin-bottom: 4px;"></div>
+      <div id="queue-sub" class="hint" style="margin-bottom: 6px;"></div>
+      <div class="progress-actions">
+        <button id="queue-next-btn" type="button" class="primary-btn" style="margin: 0; padding: 6px;">Next Video</button>
+        <button id="queue-skip-btn" type="button" class="secondary-btn" style="margin: 0; padding: 6px;">Skip</button>
+        <button id="queue-clear-btn" type="button" class="secondary-btn" style="margin: 0; padding: 6px;">End</button>
+      </div>
+    </div>
 
     <div id="preview"></div>
     <div id="progress-bar" style="display: none">
@@ -91,6 +101,7 @@
       <div class="hint">Automatic slots and pending reviews are always protected.</div>
 
       <button id="cleanup-apply-btn" class="primary-btn" disabled type="button">Run Cleanup</button>
+      <button id="heal-apply-btn" class="secondary-btn" disabled type="button">Heal Flagged Slots (Nudge to Silence)</button>
     </div>
 
     <!-- Shared Customize drawer (one pacing control for all modes) -->

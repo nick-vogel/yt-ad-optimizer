@@ -1,0 +1,53 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const Queue = require('../lib/queue.js');
+
+describe('queue', () => {
+  it('parses video IDs, duration badges, and monetization URLs', () => {
+    assert.equal(Queue.extractVideoIdFromHref('/video/abcDEF_1234/edit'), 'abcDEF_1234');
+    assert.equal(Queue.extractVideoIdFromHref('https://studio.youtube.com/video/xyz98765432/monetization/ads'), 'xyz98765432');
+    assert.equal(Queue.parseDurationTextToSec('9:01'), 541);
+    assert.equal(Queue.parseDurationTextToSec('1:12:04'), 4324);
+    assert.equal(Queue.parseDurationTextToSec('0:45'), 45);
+    assert.equal(Queue.parseDurationTextToSec('Live'), null);
+    assert.equal(Queue.monetizationAdsUrl('abc12345'), 'https://studio.youtube.com/video/abc12345/monetization/ads');
+  });
+
+  it('auto-skips under-8-minute videos, deduplicates, and advances cleanly through a queue', () => {
+    const q = Queue.createQueue([
+      { videoId: 'short001', title: 'Short Clip', durationSec: 320 },
+      { videoId: 'vid00001', title: 'First Long Video', durationSec: 600 },
+      { videoId: 'vid00001', title: 'Duplicate Entry', durationSec: 600 },
+      { videoId: 'vid00002', title: 'Second Long Video', durationSec: 900 },
+    ], 10000);
+
+    assert.equal(q.active, true);
+    assert.equal(q.items.length, 3);
+    assert.equal(q.items[0].status, 'skipped');
+    assert.equal(Queue.getCurrentItem(q).videoId, 'vid00001');
+
+    const s1 = Queue.getQueueSummary(q);
+    assert.equal(s1.eligible, 2);
+    assert.equal(s1.skipped, 1);
+    assert.equal(s1.currentNum, 1);
+    assert.equal(s1.remaining, 2);
+
+    const step1 = Queue.advanceQueue(q, 'done');
+    assert.equal(step1.finished, false);
+    assert.equal(step1.nextItem.videoId, 'vid00002');
+    assert.equal(Queue.getQueueSummary(step1.queue).currentNum, 2);
+
+    const step2 = Queue.advanceQueue(step1.queue, 'skipped', 'Editor disabled');
+    assert.equal(step2.finished, true);
+    assert.equal(step2.queue.active, false);
+    assert.equal(step2.nextItem, null);
+  });
+
+  it('expires stale queues after 24 hours', () => {
+    const q = Queue.createQueue([{ videoId: 'vid00001', title: 'Long', durationSec: 600 }], 1000);
+    assert.equal(Queue.isQueueExpired(q, 1000 + 3600 * 1000), false);
+    assert.equal(Queue.isQueueExpired(q, 1000 + 25 * 3600 * 1000), true);
+  });
+});

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Mid-Roll Manager",
-  "version": "2.2.0",
-  "description": "Smart silence placement, live waveform preview, interval scheduling, and cleanup for mid-roll ad slots in YouTube Studio.",
+  "version": "2.5.0",
+  "description": "Smart silence placement, live waveform preview, flagged-slot healing, and guided multi-video queue for YouTube Studio.",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["https://studio.youtube.com/*"],
   "browser_specific_settings": {
@@ -35,10 +35,13 @@
         "lib/slot-model.js",
         "lib/audio-analysis.js",
         "lib/planner.js",
+        "lib/healer.js",
         "lib/executor.js",
         "lib/overlay-math.js",
         "lib/timeline-overlay.js",
         "lib/studio-ui.js",
+        "lib/queue.js",
+        "lib/queue-ui.js",
         "content.js"
       ],
       "run_at": "document_idle"

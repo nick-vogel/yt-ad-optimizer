@@ -21,6 +21,13 @@
   var intervalApplyBtn = document.getElementById('interval-apply-btn');
   var endpointsBtn = document.getElementById('endpoints-btn');
   var cleanupApplyBtn = document.getElementById('cleanup-apply-btn');
+  var healApplyBtn = document.getElementById('heal-apply-btn');
+  var queueCard = document.getElementById('queue-card');
+  var queueTitle = document.getElementById('queue-title');
+  var queueSub = document.getElementById('queue-sub');
+  var queueNextBtn = document.getElementById('queue-next-btn');
+  var queueSkipBtn = document.getElementById('queue-skip-btn');
+  var queueClearBtn = document.getElementById('queue-clear-btn');
 
   var quietMinGapInput = document.getElementById('quiet-min-gap');
   var quietMinDurationInput = document.getElementById('quiet-min-duration');
@@ -232,6 +239,14 @@
   function buildConfig(strategyOverride) {
     readControlsIntoSettings();
     var strategy = strategyOverride || settings.strategy || 'quiet';
+    if (strategy === 'heal') {
+      return {
+        strategy: 'heal',
+        minGapSec: settings.cleanupMinGapSec || 30,
+        minSilenceMs: settings.quietMinSilenceMs || 500,
+        pacingMs: settings.pacingMs,
+      };
+    }
     if (strategy === 'cleanup') {
       return {
         strategy: 'cleanup',
@@ -354,6 +369,7 @@
     intervalApplyBtn.disabled = !isReady || busy;
     endpointsBtn.disabled = !isReady || busy;
     cleanupApplyBtn.disabled = !isReady || busy;
+    if (healApplyBtn) healApplyBtn.disabled = !isReady || busy;
 
     revertBtn.style.display = (!busy && runState.canRevert) ? 'block' : 'none';
     revertBtn.disabled = !isReady || busy;
@@ -441,6 +457,20 @@
     });
   }
 
+  function refreshQueueCard(tabId) {
+    if (!queueCard || !tabId) return;
+    chrome.tabs.sendMessage(tabId, { type: 'getQueue' }, function (res) {
+      if (chrome.runtime.lastError || !res || !res.summary || !res.summary.active || !res.current) {
+        queueCard.style.display = 'none';
+        return;
+      }
+      queueCard.style.display = 'block';
+      queueTitle.textContent = 'Guided Queue ' + res.summary.currentNum + ' of ' + res.summary.eligible;
+      queueSub.textContent = res.current.title + ' (click Continue & Save first)';
+      queueNextBtn.textContent = res.summary.remaining > 1 ? 'Next Video' : 'Finish';
+    });
+  }
+
   function onPingSucceeded(tabId) {
     chrome.tabs.sendMessage(tabId, { type: 'checkReady' }, function (res) {
       if (chrome.runtime.lastError || !res) {
@@ -449,6 +479,7 @@
       }
       if (res.logs) restoreLogs(res.logs);
       setStatus(res.ready, res.reason, res.runState);
+      refreshQueueCard(tabId);
     });
   }
 
@@ -467,10 +498,13 @@
         'lib/slot-model.js',
         'lib/audio-analysis.js',
         'lib/planner.js',
+        'lib/healer.js',
         'lib/executor.js',
         'lib/overlay-math.js',
         'lib/timeline-overlay.js',
         'lib/studio-ui.js',
+        'lib/queue.js',
+        'lib/queue-ui.js',
         'content.js',
       ],
     });
@@ -536,6 +570,35 @@
   intervalApplyBtn.addEventListener('click', function () { startApply('interval'); });
   endpointsBtn.addEventListener('click', function () { startApply('endpoints'); });
   cleanupApplyBtn.addEventListener('click', function () { startApply('cleanup'); });
+  if (healApplyBtn) healApplyBtn.addEventListener('click', function () { startApply('heal'); });
+
+  if (queueNextBtn) {
+    queueNextBtn.addEventListener('click', function () {
+      if (!activeTabId) return;
+      chrome.tabs.sendMessage(activeTabId, { type: 'nextQueue' }, function () {
+        void chrome.runtime.lastError;
+        window.close();
+      });
+    });
+  }
+  if (queueSkipBtn) {
+    queueSkipBtn.addEventListener('click', function () {
+      if (!activeTabId) return;
+      chrome.tabs.sendMessage(activeTabId, { type: 'skipQueue' }, function () {
+        void chrome.runtime.lastError;
+        window.close();
+      });
+    });
+  }
+  if (queueClearBtn) {
+    queueClearBtn.addEventListener('click', function () {
+      if (!activeTabId) return;
+      chrome.tabs.sendMessage(activeTabId, { type: 'clearQueue' }, function () {
+        void chrome.runtime.lastError;
+        queueCard.style.display = 'none';
+      });
+    });
+  }
 
   pauseBtn.addEventListener('click', function () {
     if (!activeTabId) return;
