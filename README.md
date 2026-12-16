@@ -1,4 +1,4 @@
-# Mid-Roll Manager (v2.5.0)
+# Mid-Roll Manager (v2.0.0)
 
 Browser extension for planning, previewing, inserting, and cleaning up mid-roll ad slots in YouTube Studio. Runs 100% locally inside your active Studio tab with zero data collection and no external servers.
 
