@@ -199,7 +199,16 @@
         if (!selfRuntimeValid()) return;
         if (chrome.runtime.lastError || !items) { cb(null); return; }
         var q = items[Queue.QUEUE_STORAGE_KEY];
-        if (!q || Queue.isQueueExpired(q)) { cb(null); return; }
+        if (q && Queue.isQueueExpired(q)) {
+          try {
+            store.remove(Queue.QUEUE_STORAGE_KEY, function () {
+              if (selfRuntimeValid()) void chrome.runtime.lastError;
+            });
+          } catch (_) {}
+          cb(null);
+          return;
+        }
+        if (!q) { cb(null); return; }
         cb(q);
       });
     } catch (_) {

@@ -11,7 +11,7 @@ Mid-Roll Manager does **not** collect, transmit, or share any user data. Specifi
 - **No analytics or telemetry** data is sent to any server
 - **No cookies** are set by this extension
 - **Extension preferences are stored in browser extension storage.** The extension saves your placement preferences (strategy, presets, spacing, sponsor skip range, endpoints, and pacing) so they persist across visits. If your browser's built-in sync is enabled, the browser syncs those preferences across your signed-in devices. The extension never sends them anywhere itself.
-- **Guided Queue stays local on this device.** If you use Guided Queue, the IDs, titles, and durations of the videos you queue are kept in local extension storage on this device only, never synced or sent anywhere, and are cleared when the queue ends or after 24 hours.
+- **Guided Queue stays local on this device.** If you use Guided Queue, the IDs, titles, and durations of the videos you queue are kept in local extension storage on this device only, never synced or sent anywhere. They are deleted when the queue finishes or you clear it. An unfinished queue expires after 24 hours and is deleted the next time the extension runs in YouTube Studio, or when you remove the extension.
 - **No network requests** are made by this extension. All audio waveform analysis, planning, and preview rendering run locally in memory inside your active Studio tab and are discarded when you leave the editor.
 
 ## How It Works
