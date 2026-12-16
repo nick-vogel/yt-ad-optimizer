@@ -1,82 +1,63 @@
-# Mid-Roll Manager
+# Mid-Roll Manager (v2.5.0)
 
-Chrome extension for bulk-inserting and cleaning up mid-roll ad slots in the Studio monetization editor. Insert ad slots at regular intervals, then clean up redundant or too-close placements — all from a simple popup UI.
+Browser extension for planning, previewing, inserting, and cleaning up mid-roll ad slots in YouTube Studio. Runs 100% locally inside your active Studio tab with zero data collection and no external servers.
 
 ## Installation
 
-1. Clone or download this repository
-2. Open `chrome://extensions` in Chrome
-3. Enable **Developer mode** (top-right toggle)
-4. Click **Load unpacked** and select this directory
-5. The extension icon appears in your toolbar
+### Chrome, Brave, Edge, Arc (Load Unpacked)
 
-## Usage
+1. Clone or download this repository (`main` branch).
+2. Open `chrome://extensions` in your browser and turn on **Developer mode** (top-right toggle).
+3. Click **Load unpacked** and select the repository folder (containing `manifest.json`).
+4. Refresh any open YouTube Studio tab.
 
-1. Open the Studio monetization editor for any video (**Monetization > Ads**)
-2. Click the extension icon in your toolbar
+### Firefox (128+)
 
-### Insert Mode
+1. Clone or download this repository (`main` branch).
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and select `manifest.json`.
+3. Refresh any open YouTube Studio tab.
 
-- **Place an ad every N seconds** — interval between inserted ad slots (default: 60s)
-- **Start at (seconds)** — where to begin placing ads (default: 60s)
-- **Dry run** — preview planned placements without inserting
-- Click **Insert Ad Slots** to place them
+## How to Use
 
-### Cleanup Mode
+### Single Video (Embedded Studio Controls)
 
-- **Min seconds between ads** — manual slots closer than this are removed; automatic slots are always kept but count toward spacing
-- **Dry run** — preview what would be deleted
-- Click **Run Cleanup** to remove redundant slots
+Open any video's mid-roll editor in YouTube Studio (**Monetization > Ads > Manage mid-rolls**, or inside the upload dialog). A Mid-Roll Manager bar appears directly above Studio's timeline, with proposed pins overlaid on the audio waveform at 1x zoom.
 
-### Saved Settings
+- **Quiet Breaks** (default): Picks natural pauses using adaptive audio calibration. Choose a tapered curve (**Aggressive**, **Medium**, **Light**, or **Every 1m**) to snap each target within +/-15 seconds to the quietest interior pause, or enter a custom minimum gap under **Customize**.
+- **Intervals**: Places slots on a fixed schedule with a custom start time. Toggle **Avoid existing** off for dense placement before YouTube review, or on to skip positions near existing slots.
+- **Cleanup**: Choose **Remove flagged** to delete only slots YouTube flagged as unlikely to show ads, or **Spacing** to thin out manual slots closer than your minimum gap. Automatic slots and pending reviews are always protected.
+- **Inspect**: Click **Inspect** on the bar (or click any pin on the waveform) to open the 4-second zoomed waveform inspector, see why each break was chosen, seek Studio's playhead to it, or exclude individual slots before applying.
+- **Customize**: Set an optional **Sponsor skip** range (`mm:ss` to `mm:ss`, automatically padded with a 35-second buffer), toggle start/end slots, and adjust **Placement pacing (ms)** (default 50 ms; increase if your browser or connection is slow).
+- **Pause, Stop, and Revert**: Every placement waits for Studio to confirm before moving on. You can pause, stop, or revert confirmed additions from the current run before saving. You always click Studio's **Continue** and **Save** buttons yourself.
 
-The popup remembers every value you change. The next time you open it, it shows your last settings instead of the defaults.
+You can also click the Mid-Roll Manager toolbar icon at any time to check status, adjust settings, or jump to the embedded inspector.
 
-### Speed Control
+### Multi-Video Guided Queue
 
-Both modes have a configurable speed (ms) setting. Default is 50ms per operation. Increase if your browser lags or placements are missed.
+1. Open your channel's **Content** list in YouTube Studio. A floating **Guided Queue** bar appears in the bottom-right corner.
+2. Check specific videos, click **+ Add page** as you browse pages, or click **Collect all pages** to walk through your channel's pagination and queue all eligible 8m+ videos (videos under 8 minutes are skipped automatically).
+3. Click **Start** to jump straight to the first video's monetization page.
+4. Review and apply your ad slots, click Studio's **Continue** and **Save** buttons yourself, then click **Next Video** (or **Skip**) on the bottom-right queue pill to move to the next video.
 
-## How It Works
-
-### Insert
-
-1. Seeks the video playhead to each target timestamp
-2. Clicks "Insert ad slot" to create a slot at that position
-3. Skips positions where ad slots already exist
-
-### Cleanup
-
-1. Reads all ad break rows from the panel (type, timestamp, warning status)
-2. Filters: keeps automatic slots, removes warnings, removes manual slots too close to the nearest kept slot
-3. Deletes in reverse chronological order to avoid DOM position shifts
-
-## Permissions
-
-This extension requests minimal permissions:
+## Permissions & Privacy
 
 | Permission | Why |
 |---|---|
-| `activeTab` | Interact with the current tab when you click the extension icon |
-| `scripting` | Re-inject the content script if the Studio tab was open before the extension loaded |
-| `storage` | Remember your popup settings between uses (synced by your browser if browser sync is on) |
-| `host_permissions: studio.youtube.com` | Content script must run on the Studio monetization editor |
+| `activeTab` | Let the toolbar popup talk to the active Studio tab when clicked |
+| `scripting` | Re-inject the extension if a Studio tab was already open on install or reload |
+| `storage` | Save your settings (locally or via browser sync) and any active Guided Queue (locally only) |
+| `host_permissions: studio.youtube.com` | Mount the embedded controls, waveform preview, and Guided Queue inside YouTube Studio |
 
 No data is collected or transmitted. See [PRIVACY.md](PRIVACY.md) for details.
 
-## Updating Selectors
+## Support
 
-The Studio DOM structure may change over time. All CSS selectors are centralized in `selectors.js`. If the extension stops working:
+Mid-Roll Manager is free and open source. If it saves you time, you can optionally [support development here](https://buy.stripe.com/5kQfZgdxR9zydudgYH93y00).
 
-1. Open the Studio monetization editor
-2. Use Chrome DevTools to inspect the relevant elements
-3. Update the selectors in `selectors.js`
-4. Reload the extension in `chrome://extensions`
+## Running Tests (Developers)
 
-## Chrome Web Store
+Requires Node.js (no `npm install` or build step needed):
 
-To publish:
-
-1. Zip the extension directory (excluding `debug-selectors.js`, `.git/`, `.idea/`)
-2. Upload at the [Chrome Developer Dashboard](https://chrome.google.com/webstore/devconsole)
-3. Provide the [PRIVACY.md](PRIVACY.md) content as the privacy policy URL or inline text
-4. Use the permissions justification table above when prompted
+```bash
+node --test tests/*.test.js
+```
