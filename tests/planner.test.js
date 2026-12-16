@@ -64,7 +64,6 @@ describe('planner', () => {
       ],
     });
 
-    // Classic carpet-bomb mode: start=0 preserved, every 30s, skips only exact 60s collision
     const carpet = Planner.buildPlan(snapshot, null, {
       strategy: 'interval',
       intervalSec: 30,
@@ -72,9 +71,8 @@ describe('planner', () => {
       avoidExisting: false,
     });
     assert.equal(carpet.ok, true);
-    assert.deepEqual(carpet.additions.map(a => a.timeMs), [0, 30000, 90000, 120000, 150000]);
+    assert.deepEqual(carpet.additions.map(a => a.timeMs), [45, 30000, 90000, 120000, 150000]);
 
-    // Spacing-aware mode: skips 30s, 60s, 90s, 120s because they are within 30s of existing 60s/92s
     const spaced = Planner.buildPlan(snapshot, null, {
       strategy: 'interval',
       intervalSec: 30,
@@ -82,7 +80,17 @@ describe('planner', () => {
       avoidExisting: true,
     });
     assert.equal(spaced.ok, true);
-    assert.deepEqual(spaced.additions.map(a => a.timeMs), [0, 30000, 150000]);
+    assert.deepEqual(spaced.additions.map(a => a.timeMs), [45, 30000, 150000]);
+
+    const spacedWithEndpoints = Planner.buildPlan(snapshot, null, {
+      strategy: 'interval',
+      intervalSec: 30,
+      startSec: 0,
+      addEndpoints: true,
+      avoidExisting: true,
+    });
+    assert.equal(spacedWithEndpoints.ok, true);
+    assert.deepEqual(spacedWithEndpoints.additions.map(a => a.timeMs), [45, 30000, 179000]);
   });
 
   it('never removes auto, unknown-type, or pending_review slots during cleanup', () => {
@@ -179,11 +187,20 @@ describe('planner', () => {
     assert.ok(plan.skipped.some(s => s.category === 'sponsor_exclusion'));
   });
 
-  it('places start endpoint at 00:00 (0ms) and dedupes existing 0:00', () => {
+  it('places start endpoint 1 frame in so it survives Studio Save and dedupes existing start slots', () => {
     const emptySnap = Slots.normalizeSnapshot({ durationMs: 600000, renderData: [] });
     const ep = Planner.buildPlan(emptySnap, null, { strategy: 'endpoints' });
     assert.equal(ep.ok, true);
-    assert.deepEqual(ep.additions.map(a => a.timeMs), [0, 599000]);
+    assert.deepEqual(ep.additions.map(a => a.timeMs), [45, 599000]);
+
+    const snap60 = Slots.normalizeSnapshot({ durationMs: 600000, fps: 60, renderData: [] });
+    assert.deepEqual(Planner.buildPlan(snap60, null, { strategy: 'endpoints' }).additions.map(a => a.timeMs), [19, 599000]);
+
+    const snap30 = Slots.normalizeSnapshot({ durationMs: 600000, fps: 30, renderData: [] });
+    assert.deepEqual(Planner.buildPlan(snap30, null, { strategy: 'endpoints' }).additions.map(a => a.timeMs), [36, 599000]);
+
+    const snap24 = Slots.normalizeSnapshot({ durationMs: 600000, fps: 24, renderData: [] });
+    assert.deepEqual(Planner.buildPlan(snap24, null, { strategy: 'endpoints' }).additions.map(a => a.timeMs), [44, 599000]);
 
     const hasZero = Slots.normalizeSnapshot({
       durationMs: 600000,
@@ -192,6 +209,14 @@ describe('planner', () => {
     const ep2 = Planner.buildPlan(hasZero, null, { strategy: 'endpoints' });
     assert.equal(ep2.ok, true);
     assert.deepEqual(ep2.additions.map(a => a.timeMs), [599000]);
+
+    const hasOneFrame = Slots.normalizeSnapshot({
+      durationMs: 600000,
+      renderData: [{ placementTimeMs: 34, type: 'manual', manualMidrollQualityDisplayType: 'unknown' }],
+    });
+    const ep3 = Planner.buildPlan(hasOneFrame, null, { strategy: 'endpoints' });
+    assert.equal(ep3.ok, true);
+    assert.deepEqual(ep3.additions.map(a => a.timeMs), [599000]);
   });
 
   it('keeps interval ticks clear of end endpoint when addEndpoints is enabled', () => {
@@ -236,7 +261,7 @@ describe('planner', () => {
     assert.equal(intervalStart.ok, true);
     assert.equal(intervalStart.additions[0].timeMs, 120000);
     assert.ok(intervalStart.additions.some(a => a.timeMs === 599000 && a.kind === 'endpoint'));
-    assert.ok(intervalStart.skipped.some(s => s.timeMs === 0 && s.category === 'sponsor_exclusion'));
+    assert.ok(intervalStart.skipped.some(s => s.timeMs === 45 && s.category === 'sponsor_exclusion'));
 
     const intervalEnd = Planner.buildPlan(snap, null, {
       strategy: 'interval',
@@ -247,7 +272,7 @@ describe('planner', () => {
       sponsorEndSec: 600,
     });
     assert.equal(intervalEnd.ok, true);
-    assert.ok(intervalEnd.additions.some(a => a.timeMs === 0 && a.kind === 'endpoint'));
+    assert.ok(intervalEnd.additions.some(a => a.timeMs === 45 && a.kind === 'endpoint'));
     assert.ok(!intervalEnd.additions.some(a => a.timeMs === 599000));
     assert.ok(intervalEnd.skipped.some(s => s.timeMs === 599000 && s.category === 'sponsor_exclusion'));
 
@@ -261,8 +286,8 @@ describe('planner', () => {
       sponsorEndSec: 30,
     });
     assert.equal(quietCurve.ok, true);
-    assert.ok(!quietCurve.additions.some(a => a.timeMs === 0));
-    assert.ok(quietCurve.skipped.some(s => s.timeMs === 0 && s.category === 'sponsor_exclusion'));
+    assert.ok(!quietCurve.additions.some(a => a.timeMs === 45));
+    assert.ok(quietCurve.skipped.some(s => s.timeMs === 45 && s.category === 'sponsor_exclusion'));
 
     const quietDp = Planner.buildPlan(snap, analysis, {
       strategy: 'quiet',

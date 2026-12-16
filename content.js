@@ -631,6 +631,7 @@
       }
       return Slots.normalizeSnapshot({
         durationMs: res.data.durationMs || 0,
+        fps: res.data.fps,
         domRows: readDomFallbackRows(panel),
         domComplete: true,
         shouldDisableAdBreaksEditor: !!res.data.shouldDisableAdBreaksEditor,

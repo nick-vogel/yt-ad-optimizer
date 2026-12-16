@@ -74,11 +74,30 @@
     return 0;
   }
 
+  function getScopedFps(panel) {
+    var root = findEditorRoot(panel);
+    var els = [
+      queryInEditor(root, 'ytve-framestamp-input'),
+      queryInEditor(root, 'ytve-timeline'),
+      queryInEditor(root, 'ytve-timeline-markers'),
+    ];
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!el) continue;
+      var raw = el.fps || el.framesPerSecond || el.frameRate;
+      if (Number.isFinite(raw) && raw >= 10 && raw <= 240) {
+        return raw;
+      }
+    }
+    return null;
+  }
+
   function readSnapshot(panel) {
     if (!panel) {
-      return { panelFound: false, durationMs: 0, renderData: null, adBreaks: null };
+      return { panelFound: false, durationMs: 0, fps: null, renderData: null, adBreaks: null };
     }
     var durationMs = getScopedDurationMs(panel);
+    var fps = getScopedFps(panel);
     var renderData = null;
     if (Array.isArray(panel.adBreaksRenderData)) {
       renderData = [];
@@ -111,6 +130,7 @@
     return {
       panelFound: true,
       durationMs: durationMs,
+      fps: fps,
       renderData: renderData,
       adBreaks: adBreaks,
       autoMidrollEnabled: typeof panel.autoMidrollEnabled === 'boolean' ? panel.autoMidrollEnabled : null,
