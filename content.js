@@ -1033,22 +1033,67 @@
     return { snapshot: snap, analysis: analysis, plan: plan };
   }
 
+  function normOpt(v, fallback) {
+    return v != null ? v : fallback;
+  }
+
+  function samePlanConfig(a, b) {
+    if (!a || !b || a.strategy !== b.strategy) return false;
+    if (a.strategy === 'cleanup') {
+      return !!a.flaggedOnly === !!b.flaggedOnly && a.minGapSec === b.minGapSec;
+    }
+    if (a.strategy === 'interval') {
+      return a.intervalSec === b.intervalSec &&
+        a.startSec === b.startSec &&
+        !!a.avoidExisting === !!b.avoidExisting &&
+        !!a.addEndpoints === !!b.addEndpoints &&
+        normOpt(a.sponsorStartSec, null) === normOpt(b.sponsorStartSec, null) &&
+        normOpt(a.sponsorEndSec, null) === normOpt(b.sponsorEndSec, null) &&
+        normOpt(a.sponsorBufferSec, 35) === normOpt(b.sponsorBufferSec, 35);
+    }
+    if (a.strategy === 'quiet') {
+      return (a.curve || null) === (b.curve || null) &&
+        a.minGapSec === b.minGapSec &&
+        a.minSilenceMs === b.minSilenceMs &&
+        !!a.addEndpoints === !!b.addEndpoints &&
+        normOpt(a.sponsorStartSec, null) === normOpt(b.sponsorStartSec, null) &&
+        normOpt(a.sponsorEndSec, null) === normOpt(b.sponsorEndSec, null) &&
+        normOpt(a.sponsorBufferSec, 35) === normOpt(b.sponsorBufferSec, 35);
+    }
+    return false;
+  }
+
+  function activeExcludedKeysForConfig(config) {
+    if (!studioUI || !config || config.strategy === 'endpoints') return [];
+    var currentCfg = configFromSettings(currentSettings, currentSettings.strategy);
+    if (!samePlanConfig(config, currentCfg)) return [];
+    return Array.from(studioUI.getExcludedKeys());
+  }
+
   async function handlePreview(config) {
     var built = await buildCurrentPlanDetailed(config);
     var plan = built.plan;
     if (!plan || !plan.ok) {
       return { ok: false, reason: (plan && plan.reason) || 'Unable to compute preview' };
     }
+    var excl = new Set(Array.isArray(config && config.excludedKeys) ? config.excludedKeys : activeExcludedKeysForConfig(config));
+    var additionsCount = plan.additions.filter(function (a) { return !excl.has('add:' + a.timeMs); }).length;
+    var removalsCount = plan.removals.filter(function (r) { return !excl.has('rem:' + r.timeMs); }).length;
+    var stats = plan.stats ? Object.assign({}, plan.stats) : plan.stats;
+    if (plan.strategy === 'cleanup' && stats) {
+      stats.keeping = stats.found - removalsCount;
+      stats.removing = removalsCount;
+    }
     return {
       ok: true,
       strategy: plan.strategy,
       revision: plan.revision,
-      additionsCount: plan.additions.length,
-      removalsCount: plan.removals.length,
+      additionsCount: additionsCount,
+      removalsCount: removalsCount,
       existingCount: plan.existingCount,
       skippedCount: plan.skipped.length,
       skippedDetail: summarizeSkipped(plan.skipped),
-      stats: plan.stats,
+      stats: stats,
     };
   }
 
@@ -1175,8 +1220,8 @@
       }
       sendResponse({ started: true });
       var applyCfg = Object.assign({}, msg.config || {});
-      if (studioUI && !Array.isArray(applyCfg.excludedKeys)) {
-        applyCfg.excludedKeys = Array.from(studioUI.getExcludedKeys());
+      if (!Array.isArray(applyCfg.excludedKeys)) {
+        applyCfg.excludedKeys = activeExcludedKeysForConfig(applyCfg);
       }
       handleApply(applyCfg);
       return true;
