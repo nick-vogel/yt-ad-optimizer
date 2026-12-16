@@ -10,7 +10,8 @@ Mid-Roll Manager does **not** collect, transmit, or share any user data. Specifi
 - **No browsing history** is tracked or recorded
 - **No analytics or telemetry** data is sent to any server
 - **No cookies** are set by this extension
-- **Only your extension preferences are stored.** The extension saves your placement preferences (strategy, presets, spacing, endpoints, and pacing) in browser extension storage so they persist across visits. If your browser's built-in sync is enabled, the browser syncs those preferences across your signed-in devices. The extension never sends them anywhere itself.
+- **Extension preferences are stored in browser extension storage.** The extension saves your placement preferences (strategy, presets, spacing, sponsor skip range, endpoints, and pacing) so they persist across visits. If your browser's built-in sync is enabled, the browser syncs those preferences across your signed-in devices. The extension never sends them anywhere itself.
+- **Guided Queue stays local on this device.** If you use Guided Queue, the IDs, titles, and durations of the videos you queue are kept in local extension storage on this device only, never synced or sent anywhere, and are cleared when the queue ends or after 24 hours.
 - **No network requests** are made by this extension. All audio waveform analysis, planning, and preview rendering run locally in memory inside your active Studio tab and are discarded when you leave the editor.
 
 ## How It Works
@@ -21,14 +22,14 @@ The extension reads Studio's in-page ad-break editor state and audio waveform da
 
 - **activeTab**: Allows the toolbar popup to communicate with the active tab when you click the extension icon.
 - **scripting**: Re-injects the content script if a Studio tab was already open when the extension was installed or reloaded.
-- **storage**: Saves your preferences locally (or via browser sync) between uses.
+- **storage**: Saves your preferences (locally or via browser sync) and any active Guided Queue (locally only).
 - **host_permissions (`https://studio.youtube.com/*`)**: Required to mount the embedded controls and live timeline preview inside the YouTube Studio mid-roll editor.
 
 These are the minimum permissions necessary for the extension to function. No broader access is requested.
 
 ## Third-Party Services
 
-This extension does not communicate with any third-party services, APIs, or servers.
+This extension does not communicate with any third-party services, APIs, or servers. The optional "Support Mid-Roll Manager" link in the toolbar popup opens a plain Stripe page in a new tab only when you click it, and the extension sends no data or parameters with it.
 
 ## Changes to This Policy
 
