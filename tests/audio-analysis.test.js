@@ -2,6 +2,9 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const Audio = require('../lib/audio-analysis.js');
 
 function makeSyntheticWaveform({ durationSec, sampleRate = 100, speechAmp = 0.25, noiseAmp = 0.015, pauses = [], spikes = [] }) {
@@ -142,5 +145,105 @@ describe('audio-analysis', () => {
     for (let i = 0; i < original.length; i++) {
       assert.ok(Math.abs(dec[i] - original[i]) < 1e-4, `mismatch at ${i}: ${dec[i]} vs ${original[i]}`);
     }
+  });
+
+  it('round-trips chunked waveform envelopes through page-bridge.js and decodeRmsFromBase64', async () => {
+    const durationSec = 220;
+    const durationMs = durationSec * 1000;
+    const sampleRate = 64;
+    const samples = makeSyntheticWaveform({
+      durationSec,
+      sampleRate,
+      speechAmp: 0.3,
+      pauses: [
+        { start: 40, end: 42, amp: 0.004 },
+        { start: 205, end: 207, amp: 0.004 },
+      ],
+    });
+
+    const listeners = {};
+    const visibleBox = () => ({ width: 960, height: 100 });
+    const panel = { isConnected: true, getBoundingClientRect: visibleBox, closest: () => null };
+    const timeline = { isConnected: true, getBoundingClientRect: visibleBox, videoDurationMs: durationMs };
+    const waveform = { isConnected: true, getBoundingClientRect: visibleBox, audioWaveformData: samples, audioDurationMs: durationMs };
+
+    const doc = {
+      addEventListener(type, fn) {
+        (listeners[type] = listeners[type] || []).push(fn);
+      },
+      removeEventListener(type, fn) {
+        if (!listeners[type]) return;
+        listeners[type] = listeners[type].filter(f => f !== fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of (listeners[ev.type] || []).slice()) fn(ev);
+      },
+      querySelectorAll(sel) {
+        if (sel === 'ytve-ad-breaks-editor-options-panel') return [panel];
+        if (sel === 'ytve-timeline') return [timeline];
+        if (sel === 'ytve-audio-waveform') return [waveform];
+        return [];
+      },
+    };
+
+    const sandbox = {
+      window: {},
+      document: doc,
+      CustomEvent: function CustomEvent(type, init) {
+        this.type = type;
+        this.detail = init ? init.detail : null;
+      },
+      btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
+      setTimeout,
+      clearTimeout,
+      Float32Array,
+      Uint8Array,
+      Number,
+      Math,
+      JSON,
+      Array,
+      String,
+      isFinite,
+    };
+    sandbox.window = sandbox;
+
+    const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'page-bridge.js'), 'utf8');
+    vm.runInNewContext(bridgeSrc, sandbox);
+
+    const response = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('bridge envelope timed out')), 3000);
+      doc.addEventListener('ytadopt-response-v2', (ev) => {
+        clearTimeout(timer);
+        resolve(JSON.parse(ev.detail));
+      });
+      doc.dispatchEvent(new sandbox.CustomEvent('ytadopt-request-v2', {
+        detail: JSON.stringify({
+          version: 2,
+          sessionId: 'test_s1',
+          requestId: 'req_1',
+          operation: 'envelope',
+          payload: { windowMs: 100, hopMs: 50 },
+        }),
+      }));
+    });
+
+    assert.equal(response.success, true);
+    assert.equal(response.data.length, 4400);
+    assert.ok(response.data.maxRms > 0.15);
+
+    const decoded = Audio.decodeRmsFromBase64(response.data.b64, response.data.maxRms, response.data.length);
+    assert.equal(decoded.length, 4400);
+
+    const analysis = Audio.analyzeEnvelope({
+      rms: decoded,
+      hopMs: response.data.hopMs,
+      windowMs: response.data.windowMs,
+      durationMs: response.data.durationMs,
+    }, { minSilenceMs: 1000 });
+
+    assert.equal(analysis.ok, true);
+    assert.equal(analysis.runs.length, 2);
+    assert.ok(Math.abs(analysis.runs[0].startMs - 40000) <= 150);
+    assert.ok(Math.abs(analysis.runs[1].startMs - 205000) <= 150);
   });
 });
