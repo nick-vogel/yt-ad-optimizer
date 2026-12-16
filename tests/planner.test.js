@@ -276,4 +276,93 @@ describe('planner', () => {
     assert.ok(!quietDp.additions.some(a => a.timeMs === 599000));
     assert.ok(quietDp.skipped.some(s => s.timeMs === 599000 && s.category === 'sponsor_exclusion'));
   });
+
+  it('enforces sponsor exclusion in quiet DP, interval, and curve candidate snapping', () => {
+    const snap = Slots.normalizeSnapshot({ durationMs: 600000, renderData: [] });
+
+    const dpAnalysis = buildMockAnalysis(600000, [
+      { startMs: 185000, endMs: 187000, amp: 0.004 },
+      { startMs: 400000, endMs: 402000, amp: 0.004 },
+    ]);
+    const dpPlan = Planner.buildPlan(snap, dpAnalysis, {
+      strategy: 'quiet',
+      minGapSec: 75,
+      sponsorStartSec: 200,
+      sponsorEndSec: 240,
+      sponsorBufferSec: 35,
+    });
+    assert.equal(dpPlan.ok, true);
+    assert.equal(dpPlan.additions.length, 1);
+    assert.ok(dpPlan.additions[0].timeMs >= 400000);
+    assert.ok(dpPlan.skipped.some(s => s.timeMs >= 185000 && s.timeMs <= 187000 && s.category === 'sponsor_exclusion'));
+
+    const intervalPlan = Planner.buildPlan(snap, null, {
+      strategy: 'interval',
+      intervalSec: 60,
+      startSec: 60,
+      sponsorStartSec: 200,
+      sponsorEndSec: 240,
+      sponsorBufferSec: 35,
+    });
+    assert.equal(intervalPlan.ok, true);
+    assert.ok(!intervalPlan.additions.some(a => a.timeMs >= 165000 && a.timeMs <= 275000));
+    assert.ok(intervalPlan.skipped.some(s => s.timeMs === 180000 && s.category === 'sponsor_exclusion'));
+    assert.ok(intervalPlan.skipped.some(s => s.timeMs === 240000 && s.category === 'sponsor_exclusion'));
+
+    const curveAnalysis = buildMockAnalysis(600000, [
+      { startMs: 145000, endMs: 147000, amp: 0.004 },
+    ]);
+    const curvePlan = Planner.buildPlan(snap, curveAnalysis, {
+      strategy: 'quiet',
+      curve: 'aggressive',
+      sponsorStartSec: 175,
+      sponsorEndSec: 210,
+      sponsorBufferSec: 35,
+    });
+    assert.equal(curvePlan.ok, true);
+    assert.equal(curvePlan.additions.length, 0);
+  });
+
+  it('enforces minimum spacing between curve placements and removes manual slots near auto slots in spacing cleanup', () => {
+    const snap = Slots.normalizeSnapshot({ durationMs: 300000, renderData: [] });
+    const closePauses = buildMockAnalysis(300000, [
+      { startMs: 73000, endMs: 75000, amp: 0.004 },
+      { startMs: 105000, endMs: 107000, amp: 0.004 },
+    ]);
+    const everyMin = Planner.buildPlan(snap, closePauses, {
+      strategy: 'quiet',
+      curve: 'every_min',
+    });
+    assert.equal(everyMin.ok, true);
+    assert.equal(everyMin.additions.length, 1);
+
+    const cleanupSnap = Slots.normalizeSnapshot({
+      durationMs: 600000,
+      renderData: [
+        { placementTimeMs: 100000, type: 'auto', manualMidrollQualityDisplayType: 'unknown' },
+        { placementTimeMs: 130000, type: 'manual', manualMidrollQualityDisplayType: 'good' },
+        { placementTimeMs: 260000, type: 'manual', manualMidrollQualityDisplayType: 'good' },
+      ],
+    });
+    const cleanup = Planner.buildPlan(cleanupSnap, null, {
+      strategy: 'cleanup',
+      flaggedOnly: false,
+      minGapSec: 60,
+    });
+    assert.equal(cleanup.ok, true);
+    assert.deepEqual(cleanup.removals.map(r => [r.timeMs, r.category]), [[130000, 'protected_conflict']]);
+  });
+
+  it('skips re-migration when already migrated and clamps legacy pacing speed', () => {
+    const already = Planner.migrateLegacySettings(
+      { 'insert-interval': '30', 'insert-speed': '500' },
+      { migratedFromV1: true, intervalSec: 120, pacingMs: 150 }
+    );
+    assert.equal(already.intervalSec, 120);
+    assert.equal(already.pacingMs, 150);
+
+    const clamped = Planner.migrateLegacySettings({ 'insert-speed': '9000' });
+    assert.equal(clamped.pacingMs, 2000);
+    assert.equal(clamped.migratedFromV1, true);
+  });
 });
