@@ -825,7 +825,10 @@
     executor.resetJournal();
     clearPendingBridgeRequests();
     if (timelineOverlay) timelineOverlay.hide(reason);
-    if (studioUI) studioUI.unmount();
+    if (studioUI) {
+      studioUI.resetSession();
+      studioUI.unmount();
+    }
   }
 
   // ─── Readiness Detection & Watchers ──────────────────────────
@@ -1171,7 +1174,11 @@
         return;
       }
       sendResponse({ started: true });
-      handleApply(msg.config || {});
+      var applyCfg = Object.assign({}, msg.config || {});
+      if (studioUI && !Array.isArray(applyCfg.excludedKeys)) {
+        applyCfg.excludedKeys = Array.from(studioUI.getExcludedKeys());
+      }
+      handleApply(applyCfg);
       return true;
     }
     if (msg.type === 'pause') {
