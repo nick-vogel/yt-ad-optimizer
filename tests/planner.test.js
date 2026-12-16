@@ -194,4 +194,33 @@ describe('planner', () => {
     assert.equal(ep2.ok, true);
     assert.deepEqual(ep2.additions.map(a => a.timeMs), [599000]);
   });
+
+  it('keeps interval ticks clear of end endpoint when addEndpoints is enabled', () => {
+    const snap = Slots.normalizeSnapshot({ durationMs: 600800, renderData: [] });
+    const carpet = Planner.buildPlan(snap, null, {
+      strategy: 'interval',
+      intervalSec: 60,
+      startSec: 60,
+      addEndpoints: true,
+      avoidExisting: false,
+    });
+    assert.equal(carpet.ok, true);
+    assert.deepEqual(carpet.additions.map(a => a.timeMs).slice(-3), [480000, 540000, 599800]);
+    for (let i = 1; i < carpet.additions.length; i++) {
+      assert.ok(carpet.additions[i].timeMs - carpet.additions[i - 1].timeMs >= 500);
+    }
+
+    const spaced = Planner.buildPlan(snap, null, {
+      strategy: 'interval',
+      intervalSec: 60,
+      startSec: 60,
+      addEndpoints: true,
+      avoidExisting: true,
+    });
+    assert.equal(spaced.ok, true);
+    assert.deepEqual(spaced.additions.map(a => a.timeMs).slice(-3), [420000, 480000, 599800]);
+    for (let i = 1; i < spaced.additions.length; i++) {
+      assert.ok(spaced.additions[i].timeMs - spaced.additions[i - 1].timeMs >= 59000);
+    }
+  });
 });
