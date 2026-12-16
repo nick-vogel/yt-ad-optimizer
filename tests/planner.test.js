@@ -93,7 +93,9 @@ describe('planner', () => {
         { placementTimeMs: 120000, type: 'manual', manualMidrollQualityDisplayType: 'warning' },
         { placementTimeMs: 125000, type: 'auto', manualMidrollQualityDisplayType: 'warning' },
         { placementTimeMs: 130000, type: 'unknown_future_type', manualMidrollQualityDisplayType: 'warning' },
-        { placementTimeMs: 240000, type: 'manual', manualMidrollQualityDisplayType: 'unknown' },
+        { placementTimeMs: 145000, type: 'manual', manualMidrollQualityDisplayType: 'pending_review' },
+        { placementTimeMs: 300000, type: 'manual', manualMidrollQualityDisplayType: 'pending_review' },
+        { placementTimeMs: 320000, type: 'manual', manualMidrollQualityDisplayType: 'good' },
       ],
     });
 
@@ -104,14 +106,14 @@ describe('planner', () => {
     assert.equal(flaggedOnly.ok, true);
     assert.deepEqual(flaggedOnly.removals.map(r => r.timeMs), [120000]);
 
-    // Full spacing cleanup protects auto (125s) and unknown (130s), keeps clean spaced manual slots
     const spacing = Planner.buildPlan(snapshot, null, {
       strategy: 'cleanup',
       flaggedOnly: false,
       minGapSec: 60,
     });
     assert.equal(spacing.ok, true);
-    assert.deepEqual(spacing.removals.map(r => r.timeMs), [120000]);
+    assert.deepEqual(spacing.removals.map(r => r.timeMs), [120000, 320000]);
+    assert.equal(spacing.removals[1].category, 'protected_conflict');
   });
 
   it('refuses spacing cleanup when DOM fallback snapshot is incomplete', () => {
