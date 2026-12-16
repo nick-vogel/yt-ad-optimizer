@@ -179,13 +179,12 @@ describe('planner', () => {
     assert.ok(plan.skipped.some(s => s.category === 'sponsor_exclusion'));
   });
 
-  it('places start endpoint at 00:01 (1000ms) to avoid Studio stripping 0:00 on Save, and dedupes existing 0:00', () => {
+  it('places start endpoint at 00:00 (0ms) and dedupes existing 0:00', () => {
     const emptySnap = Slots.normalizeSnapshot({ durationMs: 600000, renderData: [] });
     const ep = Planner.buildPlan(emptySnap, null, { strategy: 'endpoints' });
     assert.equal(ep.ok, true);
-    assert.deepEqual(ep.additions.map(a => a.timeMs), [1000, 599000]);
+    assert.deepEqual(ep.additions.map(a => a.timeMs), [0, 599000]);
 
-    // If a video already has a saved 0:00 slot, do not add a duplicate at 0:01
     const hasZero = Slots.normalizeSnapshot({
       durationMs: 600000,
       renderData: [{ placementTimeMs: 0, type: 'manual', manualMidrollQualityDisplayType: 'unknown' }],
@@ -237,7 +236,7 @@ describe('planner', () => {
     assert.equal(intervalStart.ok, true);
     assert.equal(intervalStart.additions[0].timeMs, 120000);
     assert.ok(intervalStart.additions.some(a => a.timeMs === 599000 && a.kind === 'endpoint'));
-    assert.ok(intervalStart.skipped.some(s => s.timeMs === 1000 && s.category === 'sponsor_exclusion'));
+    assert.ok(intervalStart.skipped.some(s => s.timeMs === 0 && s.category === 'sponsor_exclusion'));
 
     const intervalEnd = Planner.buildPlan(snap, null, {
       strategy: 'interval',
@@ -248,7 +247,7 @@ describe('planner', () => {
       sponsorEndSec: 600,
     });
     assert.equal(intervalEnd.ok, true);
-    assert.ok(intervalEnd.additions.some(a => a.timeMs === 1000 && a.kind === 'endpoint'));
+    assert.ok(intervalEnd.additions.some(a => a.timeMs === 0 && a.kind === 'endpoint'));
     assert.ok(!intervalEnd.additions.some(a => a.timeMs === 599000));
     assert.ok(intervalEnd.skipped.some(s => s.timeMs === 599000 && s.category === 'sponsor_exclusion'));
 
@@ -262,8 +261,8 @@ describe('planner', () => {
       sponsorEndSec: 30,
     });
     assert.equal(quietCurve.ok, true);
-    assert.ok(!quietCurve.additions.some(a => a.timeMs === 1000));
-    assert.ok(quietCurve.skipped.some(s => s.timeMs === 1000 && s.category === 'sponsor_exclusion'));
+    assert.ok(!quietCurve.additions.some(a => a.timeMs === 0));
+    assert.ok(quietCurve.skipped.some(s => s.timeMs === 0 && s.category === 'sponsor_exclusion'));
 
     const quietDp = Planner.buildPlan(snap, analysis, {
       strategy: 'quiet',
