@@ -223,4 +223,57 @@ describe('planner', () => {
       assert.ok(spaced.additions[i].timeMs - spaced.additions[i - 1].timeMs >= 59000);
     }
   });
+
+  it('excludes start and end endpoints inside the sponsor exclusion zone', () => {
+    const snap = Slots.normalizeSnapshot({ durationMs: 600000, renderData: [] });
+    const intervalStart = Planner.buildPlan(snap, null, {
+      strategy: 'interval',
+      intervalSec: 60,
+      startSec: 60,
+      addEndpoints: true,
+      sponsorStartSec: 0,
+      sponsorEndSec: 30,
+    });
+    assert.equal(intervalStart.ok, true);
+    assert.equal(intervalStart.additions[0].timeMs, 120000);
+    assert.ok(intervalStart.additions.some(a => a.timeMs === 599000 && a.kind === 'endpoint'));
+    assert.ok(intervalStart.skipped.some(s => s.timeMs === 1000 && s.category === 'sponsor_exclusion'));
+
+    const intervalEnd = Planner.buildPlan(snap, null, {
+      strategy: 'interval',
+      intervalSec: 60,
+      startSec: 60,
+      addEndpoints: true,
+      sponsorStartSec: 570,
+      sponsorEndSec: 600,
+    });
+    assert.equal(intervalEnd.ok, true);
+    assert.ok(intervalEnd.additions.some(a => a.timeMs === 1000 && a.kind === 'endpoint'));
+    assert.ok(!intervalEnd.additions.some(a => a.timeMs === 599000));
+    assert.ok(intervalEnd.skipped.some(s => s.timeMs === 599000 && s.category === 'sponsor_exclusion'));
+
+    const analysis = buildMockAnalysis(600000, [{ startMs: 120000, endMs: 121500 }]);
+
+    const quietCurve = Planner.buildPlan(snap, analysis, {
+      strategy: 'quiet',
+      curve: 'aggressive',
+      addEndpoints: true,
+      sponsorStartSec: 0,
+      sponsorEndSec: 30,
+    });
+    assert.equal(quietCurve.ok, true);
+    assert.ok(!quietCurve.additions.some(a => a.timeMs === 1000));
+    assert.ok(quietCurve.skipped.some(s => s.timeMs === 1000 && s.category === 'sponsor_exclusion'));
+
+    const quietDp = Planner.buildPlan(snap, analysis, {
+      strategy: 'quiet',
+      minGapSec: 75,
+      addEndpoints: true,
+      sponsorStartSec: 570,
+      sponsorEndSec: 600,
+    });
+    assert.equal(quietDp.ok, true);
+    assert.ok(!quietDp.additions.some(a => a.timeMs === 599000));
+    assert.ok(quietDp.skipped.some(s => s.timeMs === 599000 && s.category === 'sponsor_exclusion'));
+  });
 });
