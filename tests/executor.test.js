@@ -89,17 +89,17 @@ describe('executor', () => {
     assert.equal(exec.getState().canRevert, false);
   });
 
-  it('never blindly retries a click when confirmation times out', async () => {
+  it('never blindly retries a click when confirmation times out', { timeout: 5000 }, async () => {
     const studio = createFakeStudio([]);
     studio.setFailNextInsertConfirm(true);
-    let sawPaused = false;
+    let pauseCount = 0;
 
     const exec = Executor.createExecutor({
       ...studio.deps,
       onProgress: (p) => {
         if (p.state === 'paused') {
-          sawPaused = true;
-          exec.stop();
+          pauseCount++;
+          setImmediate(() => exec.resume());
         }
       },
     });
@@ -114,8 +114,9 @@ describe('executor', () => {
     );
 
     assert.equal(res.confirmed, 0);
-    assert.equal(studio.getInsertClicks(), 1);
-    assert.equal(sawPaused, true);
+    assert.equal(res.skipped, 2);
+    assert.equal(studio.getInsertClicks(), 2);
+    assert.ok(pauseCount >= 1);
   });
 
   it('pauses on unexpected external inventory drift and resumes cleanly', async () => {
@@ -176,5 +177,97 @@ describe('executor', () => {
 
     assert.match(pausedReason, /hidden/i);
     assert.equal(res.confirmed, 1);
+  });
+
+  it('pauses before clicking insert when tab hides during seek or pacing', async () => {
+    const studio = createFakeStudio([]);
+    let pausedReason = null;
+    let clicksWhilePaused = null;
+    let hideOnce = true;
+
+    const exec = Executor.createExecutor({
+      ...studio.deps,
+      seek: async (ms) => {
+        const out = await studio.deps.seek(ms);
+        if (hideOnce) {
+          hideOnce = false;
+          studio.setHidden(true);
+        }
+        return out;
+      },
+      onProgress: (p) => {
+        if (p.state === 'paused') {
+          pausedReason = p.pauseReason;
+          clicksWhilePaused = studio.getInsertClicks();
+          studio.setHidden(false);
+          setImmediate(() => exec.resume());
+        }
+      },
+    });
+    const snap = await studio.deps.getSnapshot();
+
+    const res = await exec.runInsertions(
+      { revision: snap.revision, additions: [{ timeMs: 60000 }] },
+      { pacingMs: 100 }
+    );
+
+    assert.match(pausedReason, /before insert/i);
+    assert.equal(clicksWhilePaused, 0);
+    assert.equal(res.confirmed, 1);
+  });
+
+  it('refuses to delete auto or unknown slots and verifies single manual deletion', async () => {
+    let slots = [
+      { timeMs: 60000, type: 'auto', quality: 'unknown' },
+      { timeMs: 120000, type: 'unknown', quality: 'unknown' },
+      { timeMs: 180000, type: 'manual', quality: 'warning' },
+    ];
+    let now = 1000;
+    let deleteClicks = 0;
+    let dropOnDelete = true;
+
+    const exec = Executor.createExecutor({
+      sleep: async (ms) => { now += ms; },
+      now: () => now,
+      isTabHidden: () => false,
+      getSnapshot: async () => Slots.normalizeSnapshot({
+        durationMs: 600000,
+        renderData: slots.map(s => ({
+          placementTimeMs: s.timeMs,
+          type: s.type,
+          manualMidrollQualityDisplayType: s.quality,
+        })),
+      }),
+      seek: async (ms) => ({ success: true, playheadMs: ms }),
+      clickInsert: async () => true,
+      clickDelete: async (slot) => {
+        deleteClicks++;
+        if (dropOnDelete) {
+          const idx = slots.findIndex(s => Math.abs(s.timeMs - slot.timeMs) <= 100);
+          if (idx !== -1) slots.splice(idx, 1);
+        }
+        return true;
+      },
+      waitForDomChange: async (ms) => { now += ms; },
+    });
+
+    const protRes = await exec.runDeletions(
+      [{ timeMs: 60000 }, { timeMs: 120000 }],
+      { pacingMs: 50, confirmTimeoutMs: 200 }
+    );
+    assert.equal(protRes.confirmed, 0);
+    assert.equal(protRes.skipped, 2);
+    assert.equal(deleteClicks, 0);
+    assert.equal(slots.length, 3);
+
+    dropOnDelete = false;
+    const unconfirmedRes = await exec.runDeletions(
+      [{ timeMs: 180000 }],
+      { pacingMs: 50, confirmTimeoutMs: 200 }
+    );
+    assert.equal(deleteClicks, 1);
+    assert.equal(unconfirmedRes.confirmed, 0);
+    assert.equal(unconfirmedRes.skipped, 1);
+    assert.equal(slots.length, 3);
   });
 });

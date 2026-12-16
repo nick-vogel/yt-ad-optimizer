@@ -93,5 +93,44 @@ describe('slot-model', () => {
     const okDel = Slots.verifySingleDelete(before, afterDel, 120000, 100);
     assert.equal(okDel.ok, true);
     assert.equal(okDel.slot.timeMs, 120000);
+
+    const exactSameTsInsert = [
+      ...before,
+      { timeMs: 60000, type: 'manual', quality: 'pending' },
+    ];
+    const okSameTs = Slots.verifySingleInsert(before, exactSameTsInsert, 60000, 1500);
+    assert.equal(okSameTs.ok, true);
+    assert.equal(okSameTs.slot.timeMs, 60000);
+
+    const dupManualBefore = [
+      { timeMs: 120000, type: 'manual', quality: 'unknown' },
+    ];
+    const dupManualAfter = [
+      { timeMs: 120000, type: 'manual', quality: 'unknown' },
+      { timeMs: 120000, type: 'manual', quality: 'pending' },
+    ];
+    const okDupManual = Slots.verifySingleInsert(dupManualBefore, dupManualAfter, 120000, 1500);
+    assert.equal(okDupManual.ok, true);
+
+    const autoAdded = [
+      ...before,
+      { timeMs: 180000, type: 'auto', quality: 'unknown' },
+    ];
+    const badAutoAdd = Slots.verifySingleInsert(before, autoAdded, 180000, 1500);
+    assert.equal(badAutoAdd.ok, false);
+    assert.equal(badAutoAdd.reason, 'non_manual_addition');
+
+    const addedAndRemoved = [
+      { timeMs: 60000, type: 'auto', quality: 'unknown' },
+      { timeMs: 180000, type: 'manual', quality: 'pending' },
+    ];
+    const badRemOnAdd = Slots.verifySingleInsert(before, addedAndRemoved, 180000, 1500);
+    assert.equal(badRemOnAdd.ok, false);
+    assert.equal(badRemOnAdd.reason, 'unexpected_removal');
+
+    const autoRemoved = [{ timeMs: 120000, type: 'manual', quality: 'unknown' }];
+    const badAutoDel = Slots.verifySingleDelete(before, autoRemoved, 60000, 100);
+    assert.equal(badAutoDel.ok, false);
+    assert.equal(badAutoDel.reason, 'non_manual_removal');
   });
 });
