@@ -132,5 +132,18 @@ describe('slot-model', () => {
     const badAutoDel = Slots.verifySingleDelete(before, autoRemoved, 60000, 100);
     assert.equal(badAutoDel.ok, false);
     assert.equal(badAutoDel.reason, 'non_manual_removal');
+
+    const twoBefore = [
+      { timeMs: 120000, type: 'manual', quality: 'unknown' },
+      { timeMs: 120000, type: 'manual', quality: 'unknown' },
+    ];
+    const oneAfter = [{ timeMs: 120000, type: 'manual', quality: 'unknown' }];
+    const okDupDel = Slots.verifySingleDelete(twoBefore, oneAfter, 120000, 100);
+    assert.equal(okDupDel.ok, true);
+    assert.equal(okDupDel.slot.timeMs, 120000);
+
+    const noChangeDup = Slots.verifySingleInsert(twoBefore, twoBefore.slice(), 120000, 1500);
+    assert.equal(noChangeDup.ok, false);
+    assert.equal(noChangeDup.reason, 'no_change');
   });
 });

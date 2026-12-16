@@ -234,6 +234,27 @@ describe('audio-analysis', () => {
     const decoded = Audio.decodeRmsFromBase64(response.data.b64, response.data.maxRms, response.data.length);
     assert.equal(decoded.length, 4400);
 
+    let expectedMaxRms = 0;
+    const expectedByHop = new Float32Array(4400);
+    for (let h = 0; h < 4400; h++) {
+      const centerMs = (h + 0.5) * 50;
+      const startMs = Math.max(0, centerMs - 50);
+      const endMs = Math.min(durationMs, centerMs + 50);
+      const sIdx = Math.floor((startMs / durationMs) * samples.length);
+      const eIdx = Math.max(sIdx + 1, Math.ceil((endMs / durationMs) * samples.length));
+      let sumSq = 0;
+      for (let j = sIdx; j < eIdx; j++) sumSq += samples[j] * samples[j];
+      const rms = Math.sqrt(sumSq / (eIdx - sIdx));
+      expectedByHop[h] = rms;
+      if (rms > expectedMaxRms) expectedMaxRms = rms;
+    }
+
+    assert.ok(Math.abs(response.data.maxRms - expectedMaxRms) < 1e-6);
+    const quantTol = (response.data.maxRms / 65535) * 2;
+    for (const hop of [100, 820, 2000, 4120]) {
+      assert.ok(Math.abs(decoded[hop] - expectedByHop[hop]) <= quantTol);
+    }
+
     const analysis = Audio.analyzeEnvelope({
       rms: decoded,
       hopMs: response.data.hopMs,

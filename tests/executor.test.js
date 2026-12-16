@@ -216,7 +216,7 @@ describe('executor', () => {
     assert.equal(res.confirmed, 1);
   });
 
-  it('refuses to delete auto or unknown slots and verifies single manual deletion', async () => {
+  it('refuses to delete auto or unknown slots and verifies single manual deletion', { timeout: 5000 }, async () => {
     let slots = [
       { timeMs: 60000, type: 'auto', quality: 'unknown' },
       { timeMs: 120000, type: 'unknown', quality: 'unknown' },
@@ -249,6 +249,9 @@ describe('executor', () => {
         return true;
       },
       waitForDomChange: async (ms) => { now += ms; },
+      onProgress: (p) => {
+        if (p.state === 'paused') exec.stop();
+      },
     });
 
     const protRes = await exec.runDeletions(
