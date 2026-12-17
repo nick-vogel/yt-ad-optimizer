@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mid-Roll Manager",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Smart silence placement, live waveform preview, interval scheduling, cleanup, and guided multi-video queue for YouTube Studio.",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["https://studio.youtube.com/*"],
