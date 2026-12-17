@@ -272,6 +272,7 @@
   }
 
   var collectingPages = false;
+  var launcherGate = Queue ? Queue.createLauncherGate() : null;
   var collectStopRequested = false;
   var lastQueueStatusNote = '';
 
@@ -321,7 +322,7 @@
         await new Promise(function (resolve) { saveGuidedQueue(queue, resolve); });
 
         var sum = Queue.getQueueSummary(queue);
-        if (queueUI) {
+        if (queueUI && launcherGate.isOpen()) {
           queueUI.renderContentListLauncher({
             collecting: true,
             pagesCollected: pagesCollected,
@@ -405,6 +406,12 @@
         refreshGuidedQueueUI();
       });
     },
+    onDismiss: function () {
+      collectStopRequested = true;
+      lastQueueStatusNote = '';
+      launcherGate.close();
+      if (queueUI) queueUI.hide();
+    },
   }) : null;
 
   function advanceAndNavigate(outcome, reason) {
@@ -429,6 +436,10 @@
     if (!queueUI || !Queue) return;
     if (collectingPages) return;
     if (isOnContentListPage()) {
+      if (!launcherGate.isOpen()) {
+        queueUI.hide();
+        return;
+      }
       var rows = readContentListRows();
       var eligibleVisible = rows.all.filter(function (v) {
         return v.durationSec === null || v.durationSec >= Queue.MIN_MIDROLL_DURATION_SEC;
@@ -1207,6 +1218,16 @@
     }
     if (msg.type === 'skipQueue') {
       advanceAndNavigate('skipped', msg.reason || 'Skipped from popup');
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg.type === 'openQueueLauncher') {
+      if (!queueUI || !isOnContentListPage()) {
+        sendResponse({ ok: false });
+        return;
+      }
+      launcherGate.open();
+      refreshGuidedQueueUI();
       sendResponse({ ok: true });
       return;
     }

@@ -72,4 +72,16 @@ describe('queue', () => {
     assert.equal(Queue.getCurrentItem(res.queue).videoId, 'vid00002');
     assert.equal(Queue.getQueueSummary(res.queue).remaining, 2);
   });
+  it('keeps the content list launcher closed until opened, closed once dismissed, and never persisted', () => {
+    const gate = Queue.createLauncherGate();
+    assert.equal(gate.isOpen(), false);
+
+    gate.open();
+    assert.equal(gate.isOpen(), true);
+    // A fresh page load (a new gate) starts closed, even while another gate is open.
+    assert.equal(Queue.createLauncherGate().isOpen(), false);
+
+    gate.close();
+    assert.equal(gate.isOpen(), false);
+  });
 });
