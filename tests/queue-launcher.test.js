@@ -1,0 +1,448 @@
+'use strict';
+
+// Runs the real content.js, lib/queue-ui.js and popup.js in a Node vm sandbox with a minimal DOM
+// and chrome stubs, the way tests/audio-analysis.test.js runs page-bridge.js.
+//
+// Not covered here, and left to a manual pass in a real browser on YouTube Studio: real
+// popup-to-tab messaging, Studio's own DOM and pagination, and the pill's CSS layout.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.join(__dirname, '..');
+const CONTENT_LIST_URL = 'https://studio.youtube.com/channel/UC123/videos/upload';
+const HOST_ID = 'midroll-mgr-queue-host';
+const QUEUE_KEY = 'guidedQueueV2';
+
+function runFiles(sandbox, files) {
+  for (const rel of files) {
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), sandbox, { filename: rel });
+  }
+}
+
+class FakeElement {
+  constructor(doc, tag, id) {
+    this.ownerDoc = doc;
+    this.tagName = String(tag).toUpperCase();
+    this.id = id || '';
+    this.className = '';
+    this.title = '';
+    this.type = '';
+    this.hidden = false;
+    this.disabled = false;
+    this.dataset = {};
+    this.style = { cssText: '' };
+    this.attributes = new Map();
+    this.children = [];
+    this.parentNode = null;
+    this.listeners = new Map();
+    this.shadowRoot = null;
+    this._text = '';
+    const classes = new Set();
+    this.classList = {
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+      toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); },
+      contains: (c) => classes.has(c),
+    };
+  }
+  get isConnected() {
+    for (let cur = this; cur; cur = cur.parentNode) if (cur === this.ownerDoc.body) return true;
+    return false;
+  }
+  set textContent(v) { this._text = String(v); this.children = []; }
+  get textContent() {
+    return this.children.length ? this.children.map((c) => c.textContent).join('') : this._text;
+  }
+  set innerHTML(v) {
+    // queue-ui.js builds each pill from one fixed template; mirror the parts it queries.
+    this.children = [];
+    if (String(v).includes('q-title')) {
+      const text = new FakeElement(this.ownerDoc, 'div');
+      text.className = 'q-text';
+      const title = new FakeElement(this.ownerDoc, 'span');
+      title.className = 'q-title';
+      const sub = new FakeElement(this.ownerDoc, 'span');
+      sub.className = 'q-sub';
+      text.appendChild(title);
+      text.appendChild(sub);
+      this.appendChild(text);
+    }
+  }
+  setAttribute(k, v) { this.attributes.set(k, String(v)); }
+  getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
+  hasAttribute(k) { return this.attributes.has(k); }
+  attachShadow() { this.shadowRoot = new FakeElement(this.ownerDoc, '#shadow-root'); return this.shadowRoot; }
+  appendChild(child) {
+    if (child.parentNode) child.parentNode.removeChild(child);
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+  removeChild(child) {
+    const i = this.children.indexOf(child);
+    if (i >= 0) this.children.splice(i, 1);
+    child.parentNode = null;
+    return child;
+  }
+  replaceChildren(...nodes) {
+    this.children.slice().forEach((c) => this.removeChild(c));
+    nodes.forEach((n) => this.appendChild(n));
+  }
+  addEventListener(name, fn) {
+    if (!this.listeners.has(name)) this.listeners.set(name, []);
+    this.listeners.get(name).push(fn);
+  }
+  removeEventListener() {}
+  click() {
+    if (this.disabled) return;
+    (this.listeners.get('click') || []).forEach((fn) => fn({ target: this, stopPropagation() {} }));
+  }
+  focus() {}
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (node) => {
+      for (const c of node.children) {
+        const match = sel.startsWith('.')
+          ? c.className.split(/\s+/).includes(sel.slice(1))
+          : c.tagName.toLowerCase() === sel;
+        if (match) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  getBoundingClientRect() { return { top: 0, left: 0, width: 100, height: 40, bottom: 200 }; }
+  closest() { return null; }
+}
+
+function createDocument() {
+  const doc = {
+    hidden: false,
+    visibilityState: 'visible',
+    createElement: (tag) => new FakeElement(doc, tag),
+    createElementNS: (_ns, tag) => new FakeElement(doc, tag),
+    createTextNode: (text) => ({ textContent: String(text), parentNode: null, children: [] }),
+    getElementById: (id) => {
+      const find = (node) => {
+        for (const c of node.children) {
+          if (c.id === id) return c;
+          const hit = c.children && find(c);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      return find(doc.body);
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+  };
+  doc.body = new FakeElement(doc, 'body');
+  return doc;
+}
+
+function activeQueue() {
+  return {
+    active: true,
+    createdAt: Date.now(),
+    currentIndex: 0,
+    items: [
+      { videoId: 'vid00001', title: 'First', durationSec: 600, status: 'current', skipReason: '' },
+      { videoId: 'vid00002', title: 'Second', durationSec: 900, status: 'pending', skipReason: '' },
+    ],
+  };
+}
+
+// Loads the real content script on a Studio page. Every write to any browser storage is recorded.
+function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLocalGets = false } = {}) {
+  const doc = createDocument();
+  const writes = [];
+  const local = storedQueue ? { [QUEUE_KEY]: storedQueue } : {};
+  const pendingGets = [];
+  const timers = [];
+  const observers = [];
+  let onMessage = null;
+
+  function webStorage(name) {
+    return {
+      getItem: () => null,
+      setItem: (k) => writes.push(name + '.setItem ' + k),
+      removeItem: (k) => writes.push(name + '.removeItem ' + k),
+      clear: () => writes.push(name + '.clear'),
+    };
+  }
+
+  const sandbox = {
+    console: { log() {}, warn() {}, error() {} },
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1] = null; },
+    setInterval: () => 0,
+    clearInterval() {},
+    MutationObserver: class {
+      constructor(cb) { observers.push(cb); }
+      observe() {}
+      disconnect() {}
+    },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
+    document: doc,
+    location: { href: url },
+    innerHeight: 900,
+    addEventListener() {},
+    removeEventListener() {},
+    localStorage: webStorage('localStorage'),
+    sessionStorage: webStorage('sessionStorage'),
+    SEL: { panel: 'ytve-ad-breaks-editor-options-panel', row: 'ytve-ad-break-row' },
+    MidRollStudioUI: {
+      detectStudioDarkTheme: () => true,
+      createStudioUI: () => ({
+        mount() {}, unmount() {}, updateState() {}, resetSession() {}, focus: () => false,
+        isDarkTheme: () => true, getExcludedKeys: () => new Set(), getSelectedKey: () => null,
+      }),
+    },
+    MidRollTimelineOverlay: { createTimelineOverlay: () => ({ update() {}, hide() {}, destroy() {} }) },
+    chrome: {
+      runtime: {
+        id: 'test-extension',
+        lastError: null,
+        getManifest: () => ({ version: '0.0.0' }),
+        sendMessage: (_msg, cb) => { if (cb) cb(); },
+        onMessage: { addListener: (fn) => { onMessage = fn; } },
+      },
+      storage: {
+        local: {
+          get: (_key, cb) => {
+            const answer = () => cb(JSON.parse(JSON.stringify(local)));
+            if (deferLocalGets) pendingGets.push(answer); else answer();
+          },
+          set: (obj, cb) => { writes.push('chrome.storage.local.set ' + Object.keys(obj)); Object.assign(local, obj); if (cb) cb(); },
+          remove: (key, cb) => { writes.push('chrome.storage.local.remove ' + key); delete local[key]; if (cb) cb(); },
+        },
+        sync: {
+          get: (_key, cb) => cb({}),
+          set: (obj, cb) => { writes.push('chrome.storage.sync.set ' + Object.keys(obj)); if (cb) cb(); },
+          remove: (key, cb) => { writes.push('chrome.storage.sync.remove ' + key); if (cb) cb(); },
+        },
+        onChanged: { addListener() {}, removeListener() {} },
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  runFiles(sandbox, [
+    'lib/slot-model.js', 'lib/audio-analysis.js', 'lib/planner.js', 'lib/executor.js',
+    'lib/queue.js', 'lib/queue-ui.js', 'content.js',
+  ]);
+
+  // Run queued timers (the status broadcast debounce) until none are left.
+  function settle() {
+    for (let guard = 0; guard < 20; guard++) {
+      const due = timers.splice(0).filter(Boolean);
+      if (!due.length) return;
+      due.forEach((fn) => fn());
+    }
+  }
+  settle();
+
+  return {
+    doc,
+    writes,
+    local,
+    pendingGets,
+    settle,
+    pill: () => doc.getElementById(HOST_ID),
+    send: (msg) => {
+      let response;
+      onMessage(msg, {}, (res) => { response = res; });
+      return JSON.parse(JSON.stringify(response));
+    },
+    studioMutation: () => { observers.forEach((cb) => cb([])); settle(); },
+  };
+}
+
+function pillButtons(pill) {
+  return pill.shadowRoot.querySelectorAll('button');
+}
+
+function closeButton(pill) {
+  return pillButtons(pill).find((b) => b.getAttribute('aria-label') === 'Close Guided Queue') || null;
+}
+
+describe('Guided Queue launcher on the Content list', () => {
+  it('stays hidden on page load, even with a queue already in progress', () => {
+    const page = loadContentScript({ storedQueue: activeQueue() });
+    page.studioMutation();
+    assert.equal(page.pill(), null);
+  });
+
+  it('opens from the popup message without writing to any browser storage', () => {
+    const page = loadContentScript();
+    assert.deepEqual(page.send({ type: 'openQueueLauncher' }), { ok: true });
+    assert.ok(page.pill(), 'launcher should be on the page');
+    page.studioMutation();
+    assert.ok(page.pill(), 'launcher should stay open across Studio re-renders');
+    assert.deepEqual(page.writes, []);
+  });
+
+  it('refuses to open off the Content list', () => {
+    const page = loadContentScript({ url: 'https://studio.youtube.com/channel/UC123/analytics' });
+    assert.deepEqual(page.send({ type: 'openQueueLauncher' }), { ok: false });
+    assert.equal(page.pill(), null);
+  });
+
+  it('closes with the x, keeps the started queue, and stays closed', () => {
+    const queue = activeQueue();
+    const page = loadContentScript({ storedQueue: queue });
+    page.send({ type: 'openQueueLauncher' });
+
+    closeButton(page.pill()).click();
+    assert.equal(page.pill(), null);
+    page.studioMutation();
+    assert.equal(page.pill(), null, 'launcher came back after closing');
+
+    assert.deepEqual(page.writes, []);
+    assert.deepEqual(page.local[QUEUE_KEY], queue);
+  });
+
+  it('stays closed when a queue read that started before the x finishes after it', () => {
+    const page = loadContentScript({ deferLocalGets: true });
+    page.send({ type: 'openQueueLauncher' });
+    page.pendingGets.shift()();
+    assert.ok(page.pill());
+
+    page.studioMutation();
+    assert.equal(page.pendingGets.length, 1, 'a queue read should be in flight');
+    closeButton(page.pill()).click();
+    page.pendingGets.shift()();
+
+    assert.equal(page.pill(), null, 'the late read put the closed launcher back');
+  });
+});
+
+describe('Guided Queue pill buttons', () => {
+  function renderUI() {
+    const doc = createDocument();
+    const sandbox = {
+      document: doc,
+      window: null,
+      innerHeight: 900,
+      MidRollStudioUI: { detectStudioDarkTheme: () => true },
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    runFiles(sandbox, ['lib/queue.js', 'lib/queue-ui.js']);
+    const calls = [];
+    const ui = sandbox.MidRollQueueUI.createQueueUI({
+      onDismiss: () => { calls.push('dismiss'); ui.hide(); },
+      onClear: () => calls.push('clear'),
+    });
+    return { ui, calls, pill: () => doc.getElementById(HOST_ID) };
+  }
+
+  const launcherStates = {
+    'ready to start': { eligibleVisibleCount: 3, hasNextPage: true },
+    'with a queue in progress': { eligibleVisibleCount: 3, hasActiveQueue: true, queuedEligible: 4 },
+    'collecting pages': { collecting: true, pagesCollected: 2, queuedEligible: 5 },
+    'nothing eligible': { eligibleVisibleCount: 0 },
+  };
+
+  for (const [name, info] of Object.entries(launcherStates)) {
+    it('launcher ' + name + ' has an enabled x that closes it', () => {
+      const { ui, calls, pill } = renderUI();
+      ui.renderContentListLauncher(info);
+      const close = closeButton(pill());
+      assert.ok(close, 'no close button');
+      assert.equal(close.disabled, false);
+      close.click();
+      assert.deepEqual(calls, ['dismiss']);
+      assert.equal(pill(), null);
+    });
+  }
+
+  it('launcher with a queue in progress keeps a separate Clear button', () => {
+    const { ui, calls, pill } = renderUI();
+    ui.renderContentListLauncher(launcherStates['with a queue in progress']);
+    pillButtons(pill()).find((b) => b.textContent === 'Clear').click();
+    assert.deepEqual(calls, ['clear']);
+  });
+});
+
+describe('popup on the Content list', () => {
+  const POPUP_IDS = [
+    'status', 'offline', 'offlineTitle', 'offlineBody', 'openStudio', 'openQueue',
+    'connected', 'inspect', 'notice', 'queue', 'queueCount', 'video', 'end', 'skip', 'next',
+    'progress', 'runTitle', 'runCount', 'track', 'fill', 'confirmed', 'runTime', 'pause', 'stop', 'stopLabel',
+    'configure', 'settings', 'quiet', 'curveInfo', 'curveHint', 'interval', 'every', 'start', 'avoid',
+    'cleanup', 'spacing', 'gap', 'optionsRow', 'endLabel', 'endpoints', 'customize', 'details',
+    'customQuiet', 'minGap', 'silence', 'sponsor', 'sponsorBufNote', 'from', 'to', 'clear', 'paceRow', 'pace',
+    'diff', 'apply', 'endsOnly', 'logs', 'revert', 'history',
+  ];
+
+  function loadPopup({ url = CONTENT_LIST_URL, readyReason = 'Open the mid-roll ad slots editor', openOk = true } = {}) {
+    const doc = createDocument();
+    for (const id of POPUP_IDS) doc.body.appendChild(new FakeElement(doc, 'div', id));
+    doc.getElementById('openQueue').hidden = true;
+    const sent = [];
+    let closed = false;
+    const sandbox = {
+      console: { log() {}, warn() {}, error() {} },
+      setTimeout: () => 0,
+      clearTimeout() {},
+      document: doc,
+      addEventListener() {},
+      close: () => { closed = true; },
+      chrome: {
+        runtime: { lastError: null, onMessage: { addListener() {} } },
+        tabs: {
+          query: (_q, cb) => cb([{ id: 7, url }]),
+          create() {},
+          sendMessage: (_tabId, msg, cb) => {
+            sent.push(msg.type);
+            if (msg.type === 'ping') cb({ alive: true });
+            else if (msg.type === 'checkReady') cb({ ready: false, reason: readyReason, runState: { state: 'idle' }, logs: [] });
+            else if (msg.type === 'getQueue') cb({ queue: null, summary: null, current: null });
+            else if (msg.type === 'openQueueLauncher') cb({ ok: openOk });
+          },
+        },
+        storage: {
+          sync: { get: (_k, cb) => cb({}), set: (_o, cb) => { if (cb) cb(); } },
+          onChanged: { addListener() {} },
+        },
+      },
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    runFiles(sandbox, ['lib/slot-model.js', 'lib/audio-analysis.js', 'lib/planner.js', 'popup.js']);
+    return { el: (id) => doc.getElementById(id), sent, isClosed: () => closed };
+  }
+
+  it('offers Open Guided Queue, which opens the launcher and closes the popup', () => {
+    const popup = loadPopup();
+    assert.equal(popup.el('offlineTitle').textContent, 'Guided Queue');
+    assert.equal(popup.el('openQueue').hidden, false);
+    popup.el('openQueue').click();
+    assert.ok(popup.sent.includes('openQueueLauncher'));
+    assert.equal(popup.isClosed(), true);
+  });
+
+  it('says so in the popup when the launcher cannot open', () => {
+    const popup = loadPopup({ openOk: false });
+    popup.el('openQueue').click();
+    assert.equal(popup.isClosed(), false);
+    assert.match(popup.el('offlineBody').textContent, /Could not open Guided Queue/);
+  });
+
+  it('still reports a disabled mid-roll editor opened from the Content list', () => {
+    const popup = loadPopup({ readyReason: 'Mid-roll editor is disabled for this video' });
+    assert.equal(popup.el('status').textContent, 'Editor disabled');
+    assert.equal(popup.el('openQueue').hidden, true);
+  });
+});

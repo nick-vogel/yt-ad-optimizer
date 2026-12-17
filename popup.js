@@ -622,17 +622,17 @@
       body.appendChild(strong);
       body.appendChild(document.createTextNode('. Then open this popup again to review ad slots.'));
       show('openStudio', true);
+    } else if (disabled) {
+      statusEl.textContent = 'Editor disabled';
+      setText('offlineTitle', 'Mid-roll editor unavailable');
+      setText('offlineBody', statusReason);
+      show('openStudio', false);
     } else if (isOnContentList) {
       statusEl.textContent = 'Content list';
       setText('offlineTitle', 'Guided Queue');
       setText('offlineBody', 'Queue your videos that are 8 minutes or longer, then add mid-rolls to each one in turn.');
       show('openStudio', false);
       show('openQueue', true);
-    } else if (disabled) {
-      statusEl.textContent = 'Editor disabled';
-      setText('offlineTitle', 'Mid-roll editor unavailable');
-      setText('offlineBody', statusReason);
-      show('openStudio', false);
     } else {
       statusEl.textContent = 'Editor closed';
       setText('offlineTitle', 'Open Manage mid-rolls');

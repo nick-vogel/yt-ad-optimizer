@@ -445,6 +445,8 @@
         return v.durationSec === null || v.durationSec >= Queue.MIN_MIDROLL_DURATION_SEC;
       }).length;
       loadGuidedQueue(function (q) {
+        // The read is async: the launcher may have been closed, or the page left, meanwhile.
+        if (!launcherGate.isOpen() || !isOnContentListPage() || collectingPages) return;
         var sum = q ? Queue.getQueueSummary(q) : null;
         queueUI.renderContentListLauncher({
           selectedCount: rows.selected.length,
