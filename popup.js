@@ -48,6 +48,7 @@
 
   var isReady = false;
   var isOnStudioTab = false;
+  var isOnContentList = false;
   var statusReason = '';
   var activeTabId = null;
   var videoDurationSec = 0;
@@ -608,6 +609,7 @@
     var statusEl = $('status');
     statusEl.classList.add('off');
     statusEl.title = statusReason || '';
+    show('openQueue', false);
 
     if (!isOnStudioTab) {
       statusEl.textContent = 'Not on Studio';
@@ -625,6 +627,12 @@
       setText('offlineTitle', 'Mid-roll editor unavailable');
       setText('offlineBody', statusReason);
       show('openStudio', false);
+    } else if (isOnContentList) {
+      statusEl.textContent = 'Content list';
+      setText('offlineTitle', 'Guided Queue');
+      setText('offlineBody', 'Queue your videos that are 8 minutes or longer, then add mid-rolls to each one in turn.');
+      show('openStudio', false);
+      show('openQueue', true);
     } else {
       statusEl.textContent = 'Editor closed';
       setText('offlineTitle', 'Open Manage mid-rolls');
@@ -712,9 +720,11 @@
       if (tabs && tabs[0]) {
         activeTabId = tabs[0].id;
         isOnStudioTab = !!(tabs[0].url && tabs[0].url.indexOf('https://studio.youtube.com/') === 0);
+        isOnContentList = /^https:\/\/studio\.youtube\.com\/channel\/[^/]+\/videos/.test(tabs[0].url || '');
         callback(tabs[0]);
       } else {
         isOnStudioTab = false;
+        isOnContentList = false;
         setStatus(false, 'No active tab');
       }
     });
@@ -903,6 +913,17 @@
   $('openStudio').addEventListener('click', function () {
     chrome.tabs.create({ url: 'https://studio.youtube.com' }, function () {
       void chrome.runtime.lastError;
+      window.close();
+    });
+  });
+
+  $('openQueue').addEventListener('click', function () {
+    if (!activeTabId) return;
+    chrome.tabs.sendMessage(activeTabId, { type: 'openQueueLauncher' }, function (res) {
+      if (chrome.runtime.lastError || !res || !res.ok) {
+        setText('offlineBody', 'Could not open Guided Queue. Reload YouTube Studio and try again.');
+        return;
+      }
       window.close();
     });
   });

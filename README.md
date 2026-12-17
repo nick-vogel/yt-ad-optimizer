@@ -34,7 +34,7 @@ You can also click the Mid-Roll Manager toolbar icon at any time to check status
 
 ### Multi-Video Guided Queue
 
-1. Open your channel's **Content** list in YouTube Studio. A floating **Guided Queue** bar appears in the bottom-right corner.
+1. Open your channel's **Content** list in YouTube Studio, open the Mid-Roll Manager popup, and click **Open Guided Queue**. A floating **Guided Queue** bar appears in the bottom-right corner. Click **×** to close it at any time.
 2. Check specific videos, click **+ Add page** as you browse pages, or click **Collect all pages** to walk through your channel's pagination and queue all eligible 8m+ videos (videos under 8 minutes are skipped automatically).
 3. Click **Start** to jump straight to the first video's monetization page.
 4. Review and apply your ad slots, click Studio's **Continue** and **Save** buttons yourself, then click **Next Video** (or **Skip**) on the bottom-right queue pill to move to the next video.
