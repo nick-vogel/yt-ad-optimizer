@@ -138,3 +138,20 @@ tests added: 4 (`tests/studio-ui.test.js`) · green against `$BASE` (assert noth
 
 ## Verdict
 **Not ready** — fix **Finding 1 (MEDIUM)** before merging PR #19 (add automated tests for the live-reported 1s interval floor/step fix in `popup.html`/`popup.js` and `createStudioUI` wiring of the six `numberField` inputs). **Findings 2 and 3 (LOW)** are tiny, self-contained improvements (2-line AXTree fix with preserved Chromium repro, 1-line comment hedge) that can be fixed in the same pass or tracked as follow-ups.
+
+## Remediation — 2026-12-18
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `0cb759d` yt-ad-optimizer#19 pre-PR review 1 finding 1: no tests cover the 1s interval fix or the Studio bar wiring | red→green: each of the 13 reverts in the brief's Proof (popup.js `>= 15`; popup.html Every min 15, Every step 15, Start step 15; studio-ui.js everyIn.min 15, everyIn.step 15, startIn.step 15; unwrapping numberField on all six inputs) makes `node --test tests/studio-ui.test.js` fail; `node --test tests/*.test.js` 63 pass | 0 | proved by execution |
+| 2 (LOW) | deferred | — | — | end report |
+| 3 (LOW) | deferred | — | — | end report |
+
+### Known regressions, deferred
+None.
+
+### Rework briefs
+None.
+
+## Approach decisions
+- Popup and Studio bar wiring tests: a self-contained fake DOM in `tests/studio-ui.test.js` that parses the real `popup.html` markup and the `innerHTML` templates in `lib/studio-ui.js`, running the real scripts through `vm.runInNewContext`, mirroring `tests/queue-launcher.test.js`. No new dependency.
+- The popup `step` attributes are asserted on the parsed markup: `popup.js` never reads `step`, and its only effect is the browser's native spinner.
