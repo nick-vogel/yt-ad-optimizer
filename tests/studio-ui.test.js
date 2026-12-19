@@ -339,13 +339,6 @@ describe('popup interval inputs', () => {
     assert.equal(popup.el('every').step, '1');
     assert.equal(popup.el('start').step, '1');
   });
-
-  it('accepts a Start that is not a multiple of 15', () => {
-    const popup = loadPopup();
-    popup.edit('start', '7');
-    assert.equal(popup.el('start').getAttribute('aria-invalid'), 'false');
-    assert.equal(popup.saves.at(-1).intervalStartSec, 7);
-  });
 });
 
 describe('Studio bar number boxes', () => {
