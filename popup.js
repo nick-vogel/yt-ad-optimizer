@@ -248,7 +248,7 @@
     else if (settings.strategy === 'interval') settings.intervalAddEndpoints = epChecked;
 
     var iSec = parseInt($('every').value, 10);
-    if (Number.isFinite(iSec) && iSec >= 15 && iSec <= 1800) settings.intervalSec = iSec;
+    if (Number.isFinite(iSec) && iSec >= 1 && iSec <= 1800) settings.intervalSec = iSec;
 
     var iStart = parseInt($('start').value, 10);
     if (Number.isFinite(iStart) && iStart >= 0 && iStart <= 86400) settings.intervalStartSec = iStart;
