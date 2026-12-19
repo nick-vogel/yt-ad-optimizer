@@ -113,3 +113,15 @@ tests added in delta: 6 (10 total in `tests/studio-ui.test.js`) · green against
 
 ## Verdict
 **Not ready** — fix **Finding 1 (MEDIUM)** before merging PR #19 by deleting the base-green `accepts a Start that is not a multiple of 15` test at `tests/studio-ui.test.js:343-348` (verified with `node docs/reviews/yt-ad-optimizer-19/repro/repro-base-green-start-test.js`). Prior review 1's blocking Finding 1 is fully fixed (14/14 targeted reverts caught), and its two deferred LOWs remain untouched by design. **Finding 2 (Comment hygiene — LOW)** is a 3-line comment alignment that can land in the same pass or be skipped.
+
+## Remediation — 2026-12-18
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `d9620e1` yt-ad-optimizer#19 pre-PR review 2 finding 1: popup Start test passes unchanged against the base | red→green: `node docs/reviews/yt-ad-optimizer-19/repro/repro-base-green-start-test.js` FAIL before, PASS after; all 13 reverts still red; `node --test tests/*.test.js` 62 pass | 0 | proved by execution |
+| 2 (LOW) | deferred | — | — | end report |
+
+### Known regressions, deferred
+None.
+
+### Rework briefs
+None.
