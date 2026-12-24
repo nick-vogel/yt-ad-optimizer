@@ -31,7 +31,7 @@
   var SETTINGS_V2_KEY = 'settingsV2';
   var LEGACY_SETTINGS_KEY = 'settings';
   var VERSION = (function () {
-    try { return chrome.runtime.getManifest().version; } catch (_) { return '2.0.2'; }
+    try { return chrome.runtime.getManifest().version; } catch (_) { return '2.0.3'; }
   })();
 
   var SESSION_ID = 's_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
