@@ -14,21 +14,24 @@
   }
   window.__midRollAlive = function () { return selfRuntimeValid(); };
 
-  var Slots = window.MidRollSlots;
-  var Audio = window.MidRollAudio;
-  var Planner = window.MidRollPlanner;
-  var Executor = window.MidRollExecutor;
-  var TimelineOverlay = window.MidRollTimelineOverlay;
-  var StudioUI = window.MidRollStudioUI;
-  var Queue = window.MidRollQueue;
-  var QueueUI = window.MidRollQueueUI;
+  // The lib/ modules export onto globalThis. Read them from there, not window: in Firefox a
+  // content script's globalThis is a separate object from the page's window, so window.MidRoll*
+  // is undefined and this script would crash before it registers its message listener.
+  var Slots = globalThis.MidRollSlots;
+  var Audio = globalThis.MidRollAudio;
+  var Planner = globalThis.MidRollPlanner;
+  var Executor = globalThis.MidRollExecutor;
+  var TimelineOverlay = globalThis.MidRollTimelineOverlay;
+  var StudioUI = globalThis.MidRollStudioUI;
+  var Queue = globalThis.MidRollQueue;
+  var QueueUI = globalThis.MidRollQueueUI;
 
   var PREFIX = '[MidRollMgr]';
   var PROTOCOL_VERSION = 2;
   var SETTINGS_V2_KEY = 'settingsV2';
   var LEGACY_SETTINGS_KEY = 'settings';
   var VERSION = (function () {
-    try { return chrome.runtime.getManifest().version; } catch (_) { return '2.0.2'; }
+    try { return chrome.runtime.getManifest().version; } catch (_) { return '2.0.3'; }
   })();
 
   var SESSION_ID = 's_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);

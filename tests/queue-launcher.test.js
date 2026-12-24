@@ -162,7 +162,7 @@ function activeQueue() {
 }
 
 // Loads the real content script on a Studio page. Every write to any browser storage is recorded.
-function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLocalGets = false } = {}) {
+function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLocalGets = false, firefoxRealm = false } = {}) {
   const doc = createDocument();
   const writes = [];
   const local = storedQueue ? { [QUEUE_KEY]: storedQueue } : {};
@@ -236,6 +236,17 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
+  if (firefoxRealm) {
+    // Firefox runs content scripts in a sandbox whose globalThis is a separate object from the
+    // page's window, so a global set on one is not an own property of the other. Model that by
+    // giving content scripts a window that carries the page's DOM surface but none of the
+    // extension's globals.
+    const pageWindow = {};
+    for (const key of Object.keys(sandbox)) {
+      if (key !== 'chrome' && key !== 'SEL' && key.indexOf('MidRoll') !== 0) pageWindow[key] = sandbox[key];
+    }
+    sandbox.window = pageWindow;
+  }
 
   runFiles(sandbox, [
     'lib/slot-model.js', 'lib/audio-analysis.js', 'lib/planner.js', 'lib/executor.js',
@@ -275,6 +286,14 @@ function pillButtons(pill) {
 function closeButton(pill) {
   return pillButtons(pill).find((b) => b.getAttribute('aria-label') === 'Close Guided Queue') || null;
 }
+
+describe('Content script in a Firefox realm', () => {
+  it('loads and answers the popup ping when globalThis is not window', () => {
+    let page;
+    assert.doesNotThrow(() => { page = loadContentScript({ firefoxRealm: true }); });
+    assert.equal(page.send({ type: 'ping' }).alive, true);
+  });
+});
 
 describe('Guided Queue launcher on the Content list', () => {
   it('stays hidden on page load, even with a queue already in progress', () => {
