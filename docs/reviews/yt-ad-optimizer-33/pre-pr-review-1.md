@@ -24,6 +24,7 @@
 
 ## Approach decisions
 - **Dependency injection via default parameters (`scripts/package.js`)**: `build(dir, ref, lint = runLinter)` already injects collaborators through an optional final parameter with the production default. Testing `runLinter` offline mirrors this precedent (`runLinter(zip, runner = spawnSync)`) instead of mutating global `process.env.PATH` in unit tests.
+- **How `runLinter` reports a failure:** signal or exit code first, then stderr, then stdout, joined on one line. The brief put stderr first, but an npm deprecation notice there would hide a signal. The tests use a fake `npx` on the PATH in place of an injected runner, so they exercise the real process call.
 
 ## Confirmed Issues
 
@@ -127,3 +128,9 @@ Tests added: 9 (`tests/package.test.js`) · green against `$BASE` (assert nothin
 
 ## Verdict
 **Not ready to open PR as-is.** Gate: fix **Finding 1 (MEDIUM)** (`runLinter` untested `catch` path and dropped failure details / unvalidated report shape) before opening the PR. **Finding 2 (LOW)** is a one-line comment cleanup that can be addressed alongside it or as a follow-up.
+
+## Remediation — 2026-12-29
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `e15512f` pre-PR review 1 finding 1: say why the add-on linter did not run | red→green: `node --test tests/package.test.js` and `node docs/reviews/yt-ad-optimizer-33/repro/repro-runlinter-failure-modes.js` | 0 in the fix, 1 on a test helper | fixed |
+| 2 (LOW) | not worked | n/a | n/a | deferred, below MEDIUM |
