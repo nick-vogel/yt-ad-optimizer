@@ -18,6 +18,7 @@ function createFakeStudio(initialSlots, durationMs = 600000) {
   let insertClicks = 0;
   let deleteClicks = 0;
   let failNextInsertConfirm = false;
+  let failNextDeleteConfirm = false;
   let snapshotReads = 0;
 
   const deps = {
@@ -50,9 +51,11 @@ function createFakeStudio(initialSlots, durationMs = 600000) {
     },
     clickDelete: async (slot) => {
       deleteClicks++;
-      const idx = slots.findIndex(s => s.type === 'manual' && Math.abs(s.timeMs - slot.timeMs) <= 100);
-      if (idx === -1) return false;
-      slots.splice(idx, 1);
+      if (!failNextDeleteConfirm) {
+        const idx = slots.findIndex(s => s.type === 'manual' && Math.abs(s.timeMs - slot.timeMs) <= 100);
+        if (idx === -1) return false;
+        slots.splice(idx, 1);
+      }
       return true;
     },
     waitForDomChange: async (ms) => { now += ms; },
@@ -66,6 +69,7 @@ function createFakeStudio(initialSlots, durationMs = 600000) {
     getDeleteClicks: () => deleteClicks,
     setHidden: (v) => { hidden = v; },
     setFailNextInsertConfirm: (v) => { failNextInsertConfirm = v; },
+    setFailNextDeleteConfirm: (v) => { failNextDeleteConfirm = v; },
     mutateExternally: (slot) => { slots.push(slot); },
   };
 }
@@ -228,38 +232,14 @@ describe('executor', () => {
   });
 
   it('refuses to delete auto or unknown slots and verifies single manual deletion', { timeout: 5000 }, async () => {
-    let slots = [
+    const studio = createFakeStudio([
       { timeMs: 60000, type: 'auto', quality: 'unknown' },
       { timeMs: 120000, type: 'unknown', quality: 'unknown' },
       { timeMs: 180000, type: 'manual', quality: 'warning' },
-    ];
-    let now = 1000;
-    let deleteClicks = 0;
-    let dropOnDelete = true;
+    ]);
 
     const exec = Executor.createExecutor({
-      sleep: async (ms) => { now += ms; },
-      now: () => now,
-      isTabHidden: () => false,
-      getSnapshot: async () => Slots.normalizeSnapshot({
-        durationMs: 600000,
-        renderData: slots.map(s => ({
-          placementTimeMs: s.timeMs,
-          type: s.type,
-          manualMidrollQualityDisplayType: s.quality,
-        })),
-      }),
-      seek: async (ms) => ({ success: true, playheadMs: ms }),
-      clickInsert: async () => true,
-      clickDelete: async (slot) => {
-        deleteClicks++;
-        if (dropOnDelete) {
-          const idx = slots.findIndex(s => Math.abs(s.timeMs - slot.timeMs) <= 100);
-          if (idx !== -1) slots.splice(idx, 1);
-        }
-        return true;
-      },
-      waitForDomChange: async (ms) => { now += ms; },
+      ...studio.deps,
       onProgress: (p) => {
         if (p.state === 'paused') exec.stop();
       },
@@ -271,17 +251,17 @@ describe('executor', () => {
     );
     assert.equal(protRes.confirmed, 0);
     assert.equal(protRes.skipped, 2);
-    assert.equal(deleteClicks, 0);
-    assert.equal(slots.length, 3);
+    assert.equal(studio.getDeleteClicks(), 0);
+    assert.equal(studio.getSlots().length, 3);
 
-    dropOnDelete = false;
+    studio.setFailNextDeleteConfirm(true);
     const unconfirmedRes = await exec.runDeletions(
       [{ timeMs: 180000 }],
       { pacingMs: 50, confirmTimeoutMs: 200 }
     );
-    assert.equal(deleteClicks, 1);
+    assert.equal(studio.getDeleteClicks(), 1);
     assert.equal(unconfirmedRes.confirmed, 0);
     assert.equal(unconfirmedRes.skipped, 1);
-    assert.equal(slots.length, 3);
+    assert.equal(studio.getSlots().length, 3);
   });
 });
