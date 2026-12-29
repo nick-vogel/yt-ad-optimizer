@@ -38,6 +38,20 @@ function makeRepo(parent, name) {
   return dir;
 }
 
+function withPath(value, fn) {
+  const saved = process.env.PATH;
+  process.env.PATH = value;
+  try { fn(); } finally { process.env.PATH = saved; }
+}
+
+// Puts a shell script in front of the real npx, so no test needs the network.
+function withNpx(parent, script, fn) {
+  const bin = path.join(parent, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'npx'), '#!/bin/sh\n' + script + '\n', { mode: 0o755 });
+  withPath(bin + path.delimiter + process.env.PATH, fn);
+}
+
 function commit(dir) {
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', 'c');
@@ -124,6 +138,28 @@ describe('store package', () => {
     commit(dir);
     assert.throws(() => Package.build(dir, 'HEAD', cleanLint), /lib\/new\.js/);
     assert.equal(fs.existsSync(path.join(dir, 'dist')), false);
+  });
+
+  it('says why the linter did not run, and writes no zip', () => {
+    const dir = makeRepo(tmp, 'linter-fails');
+    const cases = [
+      ['echo "no network" >&2; exit 1', /did not run.*no network/s],
+      ['echo "failed on stdout"; exit 2', /did not run.*exit code 2.*failed on stdout/s],
+      ['echo "npm warn old" >&2; kill -9 $$', /did not run.*SIGKILL/s],
+      ['echo "{}"; exit 1', /did not run.*exit code 1/s],
+      ['echo null', /did not run/],
+    ];
+    for (const [script, expected] of cases) {
+      withNpx(tmp, script, () => assert.throws(() => Package.build(dir, 'HEAD'), expected, script));
+      assert.equal(fs.existsSync(path.join(dir, 'dist')), false, script);
+    }
+    withPath(path.join(tmp, 'no-such-folder'), () => assert.throws(() => Package.runLinter('x.zip'), /did not run.*ENOENT/s));
+  });
+
+  it('reads the report of a linter that exits 1 because it found an error', () => {
+    const dir = makeRepo(tmp, 'linter-finds');
+    const script = `echo '{"errors":[{"code":"BAD","file":"x.js"}],"warnings":[]}'; exit 1`;
+    withNpx(tmp, script, () => assert.throws(() => Package.build(dir, 'HEAD'), /found something new.*error: BAD x\.js/s));
   });
 
   it('reports lint errors and new warnings, and stays quiet about accepted ones', () => {

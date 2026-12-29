@@ -87,11 +87,12 @@ function lintProblems(report) {
 function runLinter(zip) {
   // The linter exits 1 when it finds an error, and still prints its report.
   const run = spawnSync('npx', ['-y', LINTER, '--output', 'json', zip], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  try {
-    return JSON.parse(run.stdout);
-  } catch (_) {
-    throw new Error('the add-on linter did not run, so no zip was written: ' + (run.error ? run.error.message : run.stderr.trim()));
-  }
+  let report = null;
+  try { report = JSON.parse(run.stdout); } catch (_) {}
+  if (report && Array.isArray(report.errors) && Array.isArray(report.warnings)) return report;
+  const why = run.error ? [run.error.message]
+    : [run.signal ? 'stopped by ' + run.signal : 'exit code ' + run.status, run.stderr.trim(), run.stdout.trim().slice(0, 1000)];
+  throw new Error('the add-on linter did not run, so no zip was written: ' + why.filter(Boolean).join(': '));
 }
 
 function build(dir, ref, lint = runLinter) {
@@ -121,7 +122,7 @@ function build(dir, ref, lint = runLinter) {
   return { version, commit, zips };
 }
 
-module.exports = { SHIP, LEAVE_OUT, ACCEPTED_WARNINGS, checkFiles, lintProblems, build };
+module.exports = { SHIP, LEAVE_OUT, ACCEPTED_WARNINGS, checkFiles, lintProblems, runLinter, build };
 
 if (require.main === module) {
   try {
