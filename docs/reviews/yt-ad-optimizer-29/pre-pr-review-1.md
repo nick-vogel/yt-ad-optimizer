@@ -194,3 +194,9 @@ Branch adds 0 new tests and modifies only the `createFakeStudio` helper in `test
 
 ## Verdict
 **Not ready to open PR.** Fix Finding 1 (MEDIUM — unify test 6 onto `createFakeStudio` so `runDeletions` and `waitForConfirmation` loops also fail fast instead of hanging the test process) before opening the PR. Finding 2 (LOW — comment hygiene on `tests/executor.test.js:8`) can be folded into the same pass or tracked as a follow-up.
+
+## Remediation — 2026-12-29
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `827d081` run the deletion test on the guarded fake Studio | red→green: `node docs/reviews/yt-ad-optimizer-29/repro/repro-delete-loop-hang.js` (exit 1, then exit 0 with 4 of 4 passing); suite 63/63 | 0 | fixed, proved by execution |
+| 2 (LOW) | — deferred | — | — | LOW findings stay out of this round |
