@@ -1,0 +1,48 @@
+# Pre-PR review: yt-ad-optimizer#29 Executor tests run forever when the executor loops (adversarial)
+
+**Branch:** `yt-ad-optimizer-29-executor-loop-guard` vs `main` (merge-base `96cfc63` — `yt-ad-optimizer#23 Point the support link at Mid-Roll Manager's own payment link and release 2.0.4 (#26)`)
+**Reviewed at:** HEAD `74185f7` (`yt-ad-optimizer#29 pre-PR review 2`), clean working tree (0 uncommitted files, 0 untracked files), 4 files total (`tests/executor.test.js` + 3 files under `docs/reviews/yt-ad-optimizer-29/`), +379 / −43 (code diff: `tests/executor.test.js`, +34 / −43)
+**Reviewed against:** GitHub issue `nick-vogel/yt-ad-optimizer#29`, `lib/executor.js`, `lib/slot-model.js`, `tests/executor.test.js`, commits `d87c317` (`yt-ad-optimizer#29 Stop the executor tests from running forever when the executor loops`) and `827d081` (`yt-ad-optimizer#29 pre-PR review 1 finding 1: run the deletion test on the guarded fake Studio`), global rules (`~/.claude/rules/`, `~/.claude/docs/review/rules/`)
+**Date:** 2026-12-29
+**Reviewer:** Gemini 4 Neon (high reasoning effort), adversarial pass
+
+## What was verified and how
+| Check | Method | Result |
+| --- | --- | --- |
+| Full test suite on HEAD | `node --test tests/*.test.js` | 63/63 pass across 13 suites (6/6 in `tests/executor.test.js`, 289 ms) |
+| JS syntax check | `node --check` on `*.js`, `lib/*.js`, `tests/*.js` | all files pass |
+| Preserved repro on HEAD | `node docs/reviews/yt-ad-optimizer-29/repro/repro-delete-loop-hang.js` | exit 0; all 4 loop cases caught in 80–87 ms |
+| Attack 1: Insert re-click loop on confirmation timeout (Promise criterion 1) | Mutated `lib/executor.js:259-269` in `mktemp -d` across 3 variants (`pause` + `i--`, tight `i--`, inner `while (!verify.ok)`) and ran `node --test tests/*.test.js` | held: all 3 fail fast (426–614 ms, 62 pass / 1 fail) with `executor is looping` and exit cleanly with status 1 |
+| Attack 2: Missed resume re-baseline loop (Promise criterion 2) | Mutated `lib/executor.js:194-200` in `mktemp -d` across 2 variants (removed `expectedRevision = resumedSnap.revision`, removed entire resume snapshot block) and ran `node --test tests/*.test.js` | held: both fail fast (423 ms, 603 ms, 62 pass / 1 fail) with `executor is looping` and exit cleanly with status 1 |
+| Attack 3: `runDeletions` confirmation-timeout re-click loop | Mutated `lib/executor.js:400-407` (`i--; continue;`) in `mktemp -d` and ran `node --test tests/executor.test.js` | held: fails in 176 ms (5 pass / 1 fail) with `executor is looping` and exits cleanly with status 1 |
+| Attack 4: `waitForConfirmation` infinite polling loop | Mutated `lib/executor.js:120,132` (`while (true)` and non-terminating `remaining`) in `mktemp -d` and ran `node --test tests/executor.test.js` | held: fails in 154 ms (4 pass / 2 fail) with `executor is looping` and exits cleanly with status 1 |
+| Attack 5: `MAX_SNAPSHOT_READS` boundary (1000 vs 1001) and per-test headroom | Direct `vm` probe on `createFakeStudio` (1000 reads then 1001st) + instrumented `tests/executor.test.js` read counts | held: 1000th read succeeds, 1001st rejects with `executor is looping: read the slot list more than 1000 times`; actual counts across the 6 tests are `[13, 28, 5, 4, 5, 10]` (max 28 < 100 << 1000) |
+| Attack 6: `setFailNextDeleteConfirm` toggle and `clickDelete` edge inputs | Direct `vm` probe on `createFakeStudio` testing auto-slot rejection, repeated unconfirmed clicks while `true`, and manual deletion after toggling back to `false` | held: auto slot returns `false` without mutation; `true` returns `true` repeatedly without deleting; `false` removes manual slot and returns `true` |
+| Attack 7: Test 6 red-check preservation after refactoring to `createFakeStudio` | Mutated `lib/executor.js:358` (dropped `candidate.type === 'manual' &&`) and `lib/executor.js:388` (bypassed `waitForConfirmation`) in `mktemp -d`, ran `node --test tests/executor.test.js` | held: both caught by Test 6 in 151 ms and 160 ms (5 pass / 1 fail each) |
+| Attack 8: `setImmediate(() => exec.resume())` race & cross-test isolation on throw | Ran `Attack 1` (`pause` + `i--`) under `node --test --test-isolation=none tests/executor.test.js` | held: fails in 90 ms (5 pass / 1 fail), zero unhandled rejections, remaining 5 tests pass cleanly |
+| Attack 9: `resume()` state/progress ordering loop without `getSnapshot()` | Mutated `lib/executor.js:75-79` in `mktemp -d`: single-line reorder (`emitProgress()` before `state = 'running'`), single-line drop of `state = 'running'`, and compound two-line drop of both `state = 'running'` and `releasePauseWaiters()` | held on both single-fault mutations (167 ms and 161 ms, no hang); compound two-fault corruption cleared as contrived and outside changed surface |
+| Attack 10: Non-spinning `resume()` deadlock omitting `releasePauseWaiters()` | Mutated `lib/executor.js:79` to remove `releasePauseWaiters()` in `mktemp -d` and ran `node --test tests/executor.test.js` | cleared: pre-existing unresolved-Promise deadlock in untouched code (`tests/executor.test.js:144-218`), not a run loop and unreachable by fake-dep counters |
+| Attack 11: Unconditional `pause()` + `i--` on `runDeletions` confirmation timeout in Test 6 | Mutated `lib/executor.js:403-406` to pause unconditionally and decrement `i` in `mktemp -d` and ran `node --test tests/executor.test.js` | cleared: Test 6's 1-item input and `onProgress` `exec.stop()` hook are unchanged from `$BASE` (`96cfc63`); exits in 159 ms without looping |
+| Attack 12: Promise criterion 3, no extension file changes, and caller surface | Compared `node --test tests/*.test.js` on `$BASE` (`96cfc63`) vs HEAD (`74185f7`), checked `git diff --name-only 96cfc63`, and ran `git grep createExecutor` | held: 63/63 pass on both `$BASE` and HEAD (6/6 in `tests/executor.test.js`), 0 extension files changed, `tests/executor.test.js` is the only test file driving `createExecutor` |
+
+**Overall:** Every run-loop attack against `tests/executor.test.js` held under execution. All confirmation-timeout re-click variants (insert and delete), missed resume re-baseline variants, and infinite confirmation polling loops fail fast with `executor is looping` and exit the full `node --test tests/*.test.js` process cleanly in under 620 ms, while Test 6 retains its red-check coverage on manual-slot protection and delete confirmation. No proven breaks were found on this branch.
+
+## Confirmed Issues
+None.
+
+## Reviewed and Dismissed
+- held: Attack 1 (insert re-click after confirmation timeout under `node --test tests/*.test.js` across `pause` + `i--`, tight `i--`, and inner `while (!verify.ok)` variants all failed in 426–614 ms with `executor is looping` and exited cleanly with status 1).
+- held: Attack 2 (missed resume re-baseline under `node --test tests/*.test.js` across dropping `expectedRevision = resumedSnap.revision` and dropping the entire resume snapshot block both failed in 423–603 ms with `executor is looping` and exited cleanly with status 1).
+- held: Attack 3 (`runDeletions` re-click on confirmation timeout failed in 176 ms with `executor is looping` and exited cleanly with status 1).
+- held: Attack 4 (`waitForConfirmation` infinite polling loop failed Tests 2 and 6 in 154 ms with `executor is looping` and exited cleanly with status 1).
+- held: Attack 5 (`createFakeStudio` `MAX_SNAPSHOT_READS` boundary passed on read 1000 and rejected on read 1001; exact counts across the 6 passing tests are `[13, 28, 5, 4, 5, 10]`, well below both 100 and 1000).
+- held: Attack 6 (`setFailNextDeleteConfirm` toggle and `clickDelete` rejected auto slots with `false`, kept slots intact across repeated unconfirmed clicks while `true`, and deleted the manual slot once reset to `false`).
+- held: Attack 7 (Test 6 still failed red in 151 ms and 160 ms when `lib/executor.js:358` dropped `candidate.type === 'manual' &&` or `lib/executor.js:388` bypassed `waitForConfirmation`, so `createFakeStudio`'s `s.type === 'manual'` check did not weaken Test 6's protection assertions).
+- held: Attack 8 (under `node --test --test-isolation=none`, throwing from `getSnapshot` during a `setImmediate(() => exec.resume())` pause/resume loop exited in 90 ms with 5 pass / 1 fail and zero unhandled rejections).
+- cleared: Attack 9 (`lib/executor.js:75-79` and `tests/executor.test.js:116-218`, single-fault mutations of `resume()` both held in 161–167 ms without looping; only a contrived simultaneous two-line deletion of both `state = 'running'` and `releasePauseWaiters()` spins untouched `onProgress` `setImmediate` callbacks outside the run loop and outside this branch's diff).
+- cleared: Attack 10 (`lib/executor.test.js:144-218` / `lib/executor.js:79`, deleting `releasePauseWaiters()` causes a pre-existing non-spinning Promise deadlock on untouched tests rather than a run-loop spin, and fake-Studio dep counters cannot intercept a suspended promise that calls no dependency).
+- cleared: Attack 11 (`tests/executor.test.js:243-260`, an unconditional `pause()` + `i--` mutation in `runDeletions` exits in 159 ms via Test 6's pre-existing `onProgress` `exec.stop()` hook and 1-item input, unchanged from `$BASE` `96cfc63` and not a hang).
+- held: Attack 12 (63/63 tests pass on both `$BASE` `96cfc63` and HEAD `74185f7` with 6/6 in `tests/executor.test.js`, zero extension files changed, and `tests/executor.test.js` is the only test file calling `Executor.createExecutor`).
+
+## Verdict
+**No proven break.** All 12 adversarial attacks either held under execution (9) or were cleared as pre-existing / out-of-scope non-loop behaviors (3). Zero CRITICAL, HIGH, MEDIUM, or LOW breaks were proved; the branch satisfies `nick-vogel/yt-ad-optimizer#29` with no merge blockers.
