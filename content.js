@@ -630,6 +630,7 @@
   // ─── Cached Envelope, Analysis & Snapshot Helpers ────────────
 
   var cachedEnvelope = null;
+  var cachedAnalysis = null; // { envelope, minSilenceMs, result } for the latest waveform and setting
   var lastSnapshot = null;
   var lastAnalysis = null;
   var lastPlan = null;
@@ -680,6 +681,18 @@
       sampleRate: d.sampleRate,
     };
     return { ok: true, envelope: cachedEnvelope };
+  }
+
+  // Studio re-renders often while the editor is open, and each settled re-render rebuilds the plan.
+  function analyzeCached(envelope, minSilenceMs) {
+    if (!cachedAnalysis || cachedAnalysis.envelope !== envelope || cachedAnalysis.minSilenceMs !== minSilenceMs) {
+      cachedAnalysis = {
+        envelope: envelope,
+        minSilenceMs: minSilenceMs,
+        result: Audio.analyzeEnvelope(envelope, { minSilenceMs: minSilenceMs }),
+      };
+    }
+    return cachedAnalysis.result;
   }
 
   // ─── Embedded Studio UI & Live Timeline Overlay ──────────────
@@ -845,6 +858,7 @@
       log('Session changed (' + reason + '); stopped active run', 'warn');
     }
     cachedEnvelope = null;
+    cachedAnalysis = null;
     lastSnapshot = null;
     lastAnalysis = null;
     lastPlan = null;
@@ -1037,9 +1051,7 @@
       if (!envRes.ok) {
         return { snapshot: snap, analysis: null, plan: { ok: false, strategy: strategy, reason: envRes.reason } };
       }
-      analysis = Audio.analyzeEnvelope(envRes.envelope, {
-        minSilenceMs: config.minSilenceMs || 500,
-      });
+      analysis = analyzeCached(envRes.envelope, config.minSilenceMs || 500);
       if (!analysis.ok) {
         return {
           snapshot: snap,

@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const Audio = require('../lib/audio-analysis.js');
 
 const ROOT = path.join(__dirname, '..');
 const CONTENT_LIST_URL = 'https://studio.youtube.com/channel/UC123/videos/upload';
@@ -161,9 +162,25 @@ function activeQueue() {
   };
 }
 
+// Puts a mid-roll editor panel on the page and answers page-bridge.js requests with bridge[operation].
+function openEditor(doc, bridge) {
+  const panel = new FakeElement(doc, 'ytve-ad-breaks-editor-options-panel');
+  doc.body.appendChild(panel);
+  doc.querySelectorAll = (sel) => (sel === 'ytve-ad-breaks-editor-options-panel' ? [panel] : []);
+  let onResponse = null;
+  doc.addEventListener = (name, fn) => { if (name === 'ytadopt-response-v2') onResponse = fn; };
+  doc.dispatchEvent = (ev) => {
+    if (ev.type !== 'ytadopt-request-v2') return;
+    const { version, sessionId, requestId, operation } = JSON.parse(ev.detail);
+    const data = bridge[operation] || null;
+    onResponse({ detail: JSON.stringify({ version, sessionId, requestId, success: !!data, info: '', data }) });
+  };
+}
+
 // Loads the real content script on a Studio page. Every write to any browser storage is recorded.
-function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLocalGets = false, firefoxRealm = false } = {}) {
+function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLocalGets = false, firefoxRealm = false, bridge = null } = {}) {
   const doc = createDocument();
+  if (bridge) openEditor(doc, bridge);
   const writes = [];
   const local = storedQueue ? { [QUEUE_KEY]: storedQueue } : {};
   const pendingGets = [];
@@ -182,6 +199,7 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
 
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
+    atob,
     setTimeout: (fn) => { timers.push(fn); return timers.length; },
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1] = null; },
     setInterval: () => 0,
@@ -250,8 +268,15 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
 
   runFiles(sandbox, [
     'lib/slot-model.js', 'lib/audio-analysis.js', 'lib/planner.js', 'lib/executor.js',
-    'lib/queue.js', 'lib/queue-ui.js', 'content.js',
+    'lib/queue.js', 'lib/queue-ui.js',
   ]);
+  const analyses = [];
+  const analyzeEnvelope = sandbox.MidRollAudio.analyzeEnvelope;
+  sandbox.MidRollAudio.analyzeEnvelope = (envelope, opts) => {
+    analyses.push(opts.minSilenceMs);
+    return analyzeEnvelope(envelope, opts);
+  };
+  runFiles(sandbox, ['content.js']);
 
   // Run queued timers (the status broadcast debounce) until none are left.
   function settle() {
@@ -275,6 +300,10 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
       onMessage(msg, {}, (res) => { response = res; });
       return JSON.parse(JSON.stringify(response));
     },
+    ask: (msg) => new Promise((resolve) => {
+      onMessage(msg, {}, (res) => resolve(JSON.parse(JSON.stringify(res))));
+    }),
+    analyses,
     studioMutation: () => { observers.forEach((cb) => cb([])); settle(); },
   };
 }
@@ -292,6 +321,51 @@ describe('Content script in a Firefox realm', () => {
     let page;
     assert.doesNotThrow(() => { page = loadContentScript({ firefoxRealm: true }); });
     assert.equal(page.send({ type: 'ping' }).alive, true);
+  });
+});
+
+describe('Waveform analysis in the mid-roll editor', () => {
+  const DURATION_MS = 20 * 60 * 1000;
+
+  // Speech with a one second pause every `everySec` seconds, the way page-bridge.js sends it.
+  function waveform(key, everySec) {
+    const rms = Float32Array.from({ length: DURATION_MS / 50 }, (_, i) => ((i / 20) % everySec < 1 ? 0.002 : 0.2 + (i % 7) / 100));
+    return Object.assign(Audio.encodeRmsToBase64(rms), { key, hopMs: 50, windowMs: 100, durationMs: DURATION_MS, sampleRate: 100 });
+  }
+
+  function editorPage() {
+    const bridge = { snapshot: { panelFound: true, durationMs: DURATION_MS, fps: 30, renderData: [] }, envelope: waveform('a', 40) };
+    return { bridge, page: loadContentScript({ bridge }) };
+  }
+
+  const preview = (page, minSilenceMs) => page.ask({
+    type: 'preview', config: { strategy: 'quiet', minGapSec: 75, minSilenceMs, excludedKeys: [] },
+  });
+
+  it('is reused for the same waveform and settings, and gives the same plan', async () => {
+    const { page } = editorPage();
+    const first = await preview(page, 600);
+    const analysesBefore = page.analyses.length;
+    const second = await preview(page, 600);
+    assert.ok(first.ok && first.additionsCount > 0, 'the preview should place ads');
+    assert.deepEqual(second, first);
+    assert.equal(page.analyses.length, analysesBefore, 'the second preview analyzed the waveform again');
+  });
+
+  it('runs again when the minimum quiet length changes', async () => {
+    const { page } = editorPage();
+    const short = await preview(page, 600);
+    const long = await preview(page, 5000);
+    assert.ok(short.additionsCount > 0);
+    assert.notEqual(long.additionsCount, short.additionsCount, 'no pause here lasts five seconds');
+  });
+
+  it('runs again when the waveform changes', async () => {
+    const { page, bridge } = editorPage();
+    const before = await preview(page, 600);
+    bridge.envelope = waveform('b', 400);
+    const after = await preview(page, 600);
+    assert.ok(after.additionsCount < before.additionsCount, 'the second waveform has fewer pauses');
   });
 });
 
