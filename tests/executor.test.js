@@ -5,6 +5,11 @@ const assert = require('node:assert/strict');
 const Slots = require('../lib/slot-model.js');
 const Executor = require('../lib/executor.js');
 
+// Every step of a run reads the slot list, and no run in this file reads it 100 times.
+// An executor that loops forever would keep the test process alive after its test timeout,
+// so the fake stops it here and the test fails at once.
+const MAX_SNAPSHOT_READS = 1000;
+
 function createFakeStudio(initialSlots, durationMs = 600000) {
   let slots = initialSlots.map(s => Object.assign({}, s));
   let playheadMs = 0;
@@ -13,19 +18,25 @@ function createFakeStudio(initialSlots, durationMs = 600000) {
   let insertClicks = 0;
   let deleteClicks = 0;
   let failNextInsertConfirm = false;
+  let snapshotReads = 0;
 
   const deps = {
     sleep: async (ms) => { now += ms; },
     now: () => now,
     isTabHidden: () => hidden,
-    getSnapshot: async () => Slots.normalizeSnapshot({
-      durationMs,
-      renderData: slots.map(s => ({
-        placementTimeMs: s.timeMs,
-        type: s.type,
-        manualMidrollQualityDisplayType: s.quality || 'unknown',
-      })),
-    }),
+    getSnapshot: async () => {
+      if (++snapshotReads > MAX_SNAPSHOT_READS) {
+        throw new Error('executor is looping: read the slot list more than ' + MAX_SNAPSHOT_READS + ' times');
+      }
+      return Slots.normalizeSnapshot({
+        durationMs,
+        renderData: slots.map(s => ({
+          placementTimeMs: s.timeMs,
+          type: s.type,
+          manualMidrollQualityDisplayType: s.quality || 'unknown',
+        })),
+      });
+    },
     seek: async (ms) => {
       playheadMs = ms;
       return { success: true, playheadMs: ms };
