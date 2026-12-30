@@ -190,7 +190,7 @@ describe('executor', () => {
       { pacingMs: 100 }
     );
 
-    assert.match(pausedReason, /hidden/i);
+    assert.equal(pausedReason, 'Tab became hidden');
     assert.equal(res.confirmed, 1);
   });
 

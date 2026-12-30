@@ -101,7 +101,7 @@ describe('queue', () => {
     });
   });
 
-  it('keeps the content list launcher closed until opened, closed once dismissed, and never persisted', () => {
+  it('keeps the content list launcher closed until opened and closed once dismissed, on each page by itself', () => {
     const gate = Queue.createLauncherGate();
     assert.equal(gate.isOpen(), false);
 
