@@ -175,3 +175,15 @@ tests added: 0 (23 deleted, 8 trimmed/strengthened, 180 kept, plus shared fixtur
 
 ## Verdict
 **Not ready to merge as-is.** Fix **Finding 1 (MEDIUM)** before merging PR `#71` so `CURVES.medium` and `CURVES.light` are not left uncovered in violation of issue `#70`'s coverage guarantee. **Finding 2 (LOW)** is a one-line fix in `tests/package.test.js` that can land in the same remediation pass or ship as a follow-up ticket.
+
+## Remediation — 2026-12-30
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `bc22a77` yt-ad-optimizer#70 pre-PR review 1 finding 1: no test covered the Medium and Light target lists | red→green: `node docs/reviews/yt-ad-optimizer-70/repro/repro-1-medium-light-curves-uncovered.js` | 0 | proved by execution |
+| 2 (LOW) | not fixed | red: `node docs/reviews/yt-ad-optimizer-70/repro/repro-2-manifest-missing-file-on-disk.js` | 0 | deferred: this pass takes MEDIUM and higher |
+
+### Found while closing finding 1
+- The 5,529 breaks behind the first verdicts had no number changes in them. All 7,767 breaks that the tests reach have now run on the old suite, and all 3,178 that it noticed ran again on the new one. Four were lost: the Aggressive targets at 600, 720, 840 and 960 seconds. Only the slot count of "draws no plan during a run when the waveform arrives for a Quiet Breaks run and for the waiting editor at once" had noticed them, and its video had been cut to 10 minutes. That test has its 20 minute video back, and it notices all four. This corrects item 8 under Reviewed and Dismissed for that one test.
+
+## Approach decisions
+- Guide curves: one test per curve with room tone, from the loop that was already in `tests/planner.test.js`.
