@@ -67,14 +67,21 @@ function referenceThresholds(db, globalThresholdDb, hopMs = 50, localWindowMs = 
 }
 
 // Asks page-bridge.js for the envelope of this waveform. turns is how often the bridge handed the
-// page a turn before it answered.
-async function requestEnvelope(samples, durationMs) {
+// page a turn before it answered, and waitedMs is the total time its waits took, which the test does
+// not sit through. waitTakes turns the wait the bridge asked for into the wait it got, and clock turns
+// the time waited into what the computer's clock says. The waveform is on the page once the bridge has
+// waited arrivesAtMs.
+async function requestEnvelope(samples, durationMs, arrivesAtMs = 0, { waitTakes = (ms) => ms, clock = (ms) => ms } = {}) {
   const listeners = {};
   let turns = 0;
+  let waitedMs = 0;
   const visibleBox = () => ({ width: 960, height: 100 });
   const panel = { isConnected: true, getBoundingClientRect: visibleBox, closest: () => null };
   const timeline = { isConnected: true, getBoundingClientRect: visibleBox, videoDurationMs: durationMs };
-  const waveform = { isConnected: true, getBoundingClientRect: visibleBox, audioWaveformData: samples, audioDurationMs: durationMs };
+  const waveform = {
+    isConnected: true, getBoundingClientRect: visibleBox, audioDurationMs: durationMs,
+    get audioWaveformData() { return waitedMs >= arrivesAtMs ? samples : null; },
+  };
 
   const doc = {
     addEventListener(type, fn) {
@@ -105,9 +112,10 @@ async function requestEnvelope(samples, durationMs) {
     btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
     setTimeout: (fn, ms) => {
       turns++;
-      return setTimeout(fn, ms);
+      return setTimeout(() => { waitedMs += waitTakes(ms); fn(); }, 0).unref();
     },
     clearTimeout,
+    Date: { now: () => clock(waitedMs) },
     Float32Array,
     Uint8Array,
     Number,
@@ -139,7 +147,7 @@ async function requestEnvelope(samples, durationMs) {
     }));
   });
 
-  return { response, turns };
+  return { response, turns, waitedMs };
 }
 
 describe('audio-analysis', () => {
@@ -361,6 +369,44 @@ describe('audio-analysis', () => {
       assert.equal(response.data.maxRms, unsplit.maxRms);
       assert.ok(response.data.b64 === unsplit.b64, `envelope differs at ${steps} steps`);
     }
+  });
+
+  it('answers within 100 ms of a late waveform arriving, and gives up after 3.5 seconds', async () => {
+    const samples = makeSyntheticWaveform({ durationSec: 60 });
+    for (const [arrivesAtMs, answeredAtMs] of [[0, 0], [50, 100], [350, 400], [3450, 3500]]) {
+      const { response, waitedMs } = await requestEnvelope(samples, 60000, arrivesAtMs);
+      assert.equal(response.success, true, `arrives at ${arrivesAtMs} ms`);
+      assert.equal(waitedMs, answeredAtMs, `arrives at ${arrivesAtMs} ms`);
+    }
+
+    const { response, waitedMs } = await requestEnvelope(samples, 60000, Infinity);
+    assert.equal(response.success, false);
+    assert.match(response.info, /still loading/);
+    assert.equal(waitedMs, 3500);
+  });
+
+  it('gives up at the first look after 3.5 seconds when the browser makes each wait longer', async () => {
+    const samples = makeSyntheticWaveform({ durationSec: 60 });
+    const hiddenTab = { waitTakes: (ms) => Math.max(ms, 1000) };
+    const busyPage = { waitTakes: (ms) => ms + 150 };
+    for (const [timers, gaveUpAtMs] of [[hiddenTab, 4000], [busyPage, 3500]]) {
+      const { response, waitedMs } = await requestEnvelope(samples, 60000, Infinity, timers);
+      assert.equal(response.success, false);
+      assert.match(response.info, /still loading/);
+      assert.equal(waitedMs, gaveUpAtMs);
+    }
+
+    const { response, waitedMs } = await requestEnvelope(samples, 60000, 3600, hiddenTab);
+    assert.equal(response.success, true);
+    assert.equal(waitedMs, 4000);
+  });
+
+  it('still gives up when the clock of the computer is set back during the wait', async () => {
+    const samples = makeSyntheticWaveform({ durationSec: 60 });
+    const { response, waitedMs } = await requestEnvelope(samples, 60000, Infinity, { clock: (ms) => -ms });
+    assert.equal(response.success, false);
+    assert.match(response.info, /still loading/);
+    assert.equal(waitedMs, 3500);
   });
 
   it('lets a waiting page task run before the envelope of a long video is done', async () => {

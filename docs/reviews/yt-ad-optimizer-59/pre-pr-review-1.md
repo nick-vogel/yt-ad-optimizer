@@ -1,0 +1,56 @@
+# Pre-PR review: yt-ad-optimizer#59 Load the scripts sooner when the popup opens on a tab that finished loading
+
+**Branch:** `yt-ad-optimizer-59-load-scripts-sooner` vs `origin/main` (merge-base `1d14305` — yt-ad-optimizer#47 Compute the waveform envelope in bigger parts so long videos are ready sooner (#53))
+**Reviewed at:** HEAD `f9ea68c` (yt-ad-optimizer#59 Load the scripts sooner when the popup opens on a tab that finished loading), clean working tree (0 uncommitted files, 0 untracked files), 2 files total, +25 / −3 (`popup.js`, `tests/popup.test.js`)
+**Reviewed against:** GitHub issue `nick-vogel/yt-ad-optimizer#59`, commit `f9ea68c`, `content.js`, `page-bridge.js`, `manifest.json`, `popup.html`, and global rules (`~/.claude/rules/`, `~/.claude/docs/review/rules/`); no repo `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, or `.claude/rules/` present
+**Date:** 2026-12-30
+**Reviewer:** Gemini through Antigravity (Gemini 4 Neon) + verify pass
+
+## What was verified and how
+| Check | Method | Result |
+| --- | --- | --- |
+| Full unit suite at HEAD | `node --test tests/*.test.js` | 154/154 pass across 12 test files (32 suites), 0 fail, 0 skipped (2.0 s) |
+| JS syntax check (CI step) | `git ls-files -z '*.js' \| xargs -0 -r -n 1 -P 4 node --check` | passed (exit 0) |
+| Em-dash check in diff | `git diff 1d14305 \| grep -n $'\xe2\x80\x94'` | 0 hits |
+| Phase 4.5 tautology oracle | Extracted `$BASE` (`1d14305`) via `git archive` into `mktemp -d` (no `git worktree add` per non-Claude reviewer rules), copied HEAD `tests/popup.test.js` into place, and ran `node --test tests/popup.test.js` | 1/2 new tests failed with real `AssertionError` (`3 !== 1`) against `$BASE` (`loads the scripts after one failed check...`); 2nd new test (`checks three times...`) passed at `$BASE` as an intentional preservation guard (verified live by mutation oracle below); 10/10 existing tests passed; 0 removal tests, 0 copy tests, 0 tautology shapes |
+| Mutation oracle on `popup.js` | Ran 5 targeted mutants in `mktemp -d` (`revert-to-base`, `always-1`, `not-loading`, `truthy-status`, `post-load-1`) against `tests/popup.test.js` | 5/5 mutants killed (`truthy-status` is killed exclusively by the 2nd new test; `revert-to-base` and `post-load-1` are killed by the 1st new test) |
+| Execution probes on `pingContentScript` and timer delays | Executed real `popup.js` + `popup.html` in `tests/helpers/fake-dom.js` across 12 scenarios (`complete` with all pings failing, ping #1 succeeding, ping #2 succeeding, ping #4 succeeding; `loading`, `unloaded`, `undefined`, omitted `status`, `null`, `''`, `'COMPLETE'`; `loading` succeeding on ping #3; non-Studio `complete` tab) | All 12 passed: `complete` uses 1 pre-load ping with 0 pre-load timers, connects immediately on ping #1 with 0 loads, or injects once and keeps 3 post-load pings (`[300, 300]` retry gaps) with 0 second injection; every non-`complete` status keeps 3 pre-load pings (`[300, 300]`) and 3 post-load pings (`[300, 300]`); non-Studio `complete` tabs send 0 pings and 0 loads |
+| WebExtensions API & idempotency check | Grounded `chrome.tabs.Tab.status` permissions and `run_at: "document_idle"` timing against Chrome Extensions (`developer.chrome.com`) and MDN WebExtensions (`developer.mozilla.org`) docs, and inspected all 12 scripts in `manifest.json` | `tab.status` needs no `tabs` permission (and `manifest.json` already has `activeTab` + Studio host permissions); all 12 injected scripts are IIFEs or `window.SEL = ...` with no top-level `const`/`let`, and `content.js:10-15` + `page-bridge.js:6-8` make double injection idempotent |
+| Whole-surface search | `git grep -n -E 'chrome\.tabs\|chrome\.scripting\|type:\s*.ping.\|tab\.status\|PING_ATTEMPTS\|pingWithRetries\|pingContentScript\|tryReinjectThenPing\|injectedOnce'` across production JS | `popup.js` is the only tab-query, ping, and script-injection surface in the repo |
+| Live browser / YouTube Studio manual pass | not run | No live Chromium/Firefox or YouTube Studio session available in this environment (Needs Further Investigation A) |
+
+**Overall:** Every requirement in `nick-vogel/yt-ad-optimizer#59` holds: when `tab.status === 'complete'`, `popup.js` runs one pre-load check with zero retry timers before loading the scripts, keeps three pre-load checks for every other status or absent status, keeps three post-load checks after loading, loads scripts at most once per popup, and adds no new permission. Both new tests in `tests/popup.test.js` pass at `HEAD` (`f9ea68c`), and all five targeted mutants of `popup.js:818` and `popup.js:802` are killed. Zero CRITICAL, HIGH, or MEDIUM defects were found; the only confirmed item is a LOW aggregated comment-hygiene note for the missing sandbox-limits comment in `tests/popup.test.js`, so the branch is ready to open a PR as-is.
+
+## Confirmed Issues
+
+### 1. Comment hygiene — LOW (aggregated)
+- `tests/popup.test.js:3-4` — `// Runs the real popup.html markup and popup.js with chrome stubs. The popup is open on tab 7, on a` / `// 20-minute video with the mid-roll editor open.` → add a short limits sentence matching `tests/queue-launcher.test.js:6-7` noting that real Chrome/Firefox `tab.status` reporting, `run_at: "document_idle"` script timing, `chrome.scripting.executeScript` injection on an already-open Studio tab after install/update, real multi-tab `sender.tab` routing, popup lifecycle, and native `<input type="number">` editing are left to a manual browser pass (`tests-state-a-rule`; pre-existing at `1d14305`, exposed/widened by `#59` adding stubbed `tab.status` tests).
+
+## Needs Further Investigation
+
+### A. Live browser verification in Chrome and Firefox on already-open and still-loading Studio tabs — manual browser pass
+- **What remains unverified:** `tests/popup.test.js` stubs `chrome.tabs.query` (returning synthetic `tab.status` values), `chrome.tabs.sendMessage`, and `chrome.scripting.executeScript` in Node (`tests/helpers/fake-dom.js`), so it cannot observe live browser `tab.status` transitions or `document_idle` timing. Confirm manually:
+  1. In Chrome, leave a YouTube Studio video mid-roll editor tab open (`status: 'complete'`), reload/update the extension without refreshing the tab, and open the popup; verify it loads scripts and connects without the previous ~0.6 s retry delay.
+  2. In Chrome, reload a Studio tab and open the popup while the tab is still loading (`status: 'loading'`); verify it still waits across the three checks and connects cleanly without double UI or lockout.
+  3. In Firefox, reload/update the extension with a Studio tab open and open the popup; verify it connects immediately on the first ping with no behaviour change.
+
+## Reviewed and Dismissed
+- **1. `tests/popup.test.js:111-117` (`checks three times before it loads the scripts when the tab is not known to have finished loading`) passes green against `$BASE` (`1d14305`)** — `$BASE` unconditionally performed three pre-load checks for every status, and issue `#59` explicitly requires preserving three checks on any non-`complete` or absent status. Proved non-tautological by mutation testing: `always-1`, `not-loading` (`tab.status !== 'loading'`), and `truthy-status` (`tab.status ? 1 : PING_ATTEMPTS`) all fail this test (`1 !== 3`), and it is the only test in the suite that catches the truthy-status mutant. Mirrors the precedent in `docs/reviews/yt-ad-optimizer-47/pre-pr-review-1.md`.
+- **2. Reading `tab.status` without adding the `tabs` permission (`popup.js:818`)** — Grounded in Chrome Extensions (`developer.chrome.com`) and MDN WebExtensions (`developer.mozilla.org`) docs: `tab.status` does not require the `tabs` permission (only `url`, `pendingUrl`, `title`, and `favIconUrl` are gated), and `manifest.json` already declares `activeTab` and `host_permissions: ["https://studio.youtube.com/*"]`.
+- **3. Narrow race if a tab hits `status === 'complete'` right before Chrome's `document_idle` injects manifest scripts (`popup.js:818-822`)** — Verified across all 12 scripts in `manifest.json`: none declare top-level `const`/`let`, `content.js:10-15` defers cleanly when `window.__midRollAlive()` is already true, and `page-bridge.js:6-8` removes and replaces its prior `ytadopt-request-v2` listener. Double injection in either order is idempotent.
+- **4. `popup.js:817` comment (`// Once Chrome reports 'complete', the manifest's scripts are in or will never come, so a second check cannot help (#59).`)** — Load-bearing under `comments-must-be-load-bearing`: documents the external Chrome behaviour explaining why only `'complete'` skips pre-load retries while other statuses and post-load checks keep three retries, and cites `#59`.
+- **5. Edge cases on `popup.js:811-824` (non-Studio `'complete'` tab, omitted `status` key, `null`/`''`/`'COMPLETE'`, already-injected `'complete'` tab, post-load retries, and `injectedOnce` cap)** — Verified by execution probes: non-Studio tabs return at `popup.js:813` (0 pings, 0 loads); `'complete'` tabs answering ping #1 connect with 0 loads and 0 retry timers; `'complete'` tabs failing ping #1 inject once with 0 pre-load timers and still perform up to 3 post-load pings (`[300, 300]`); every non-exact-`'complete'` status keeps 3 pre-load pings (`[300, 300]`).
+
+## Minor / nits
+- `tests/popup.test.js:99-109`: `openPopup()` calls `settle()` before returning, so the test verifies `pings.length === 1` and `loads` after startup (proving `attempts === 1`) and 3 post-load retries when all pings fail, without separately asserting 0 pre-load timer delays or a successful post-load connection on a `'complete'` tab (both verified by execution probe).
+
+## Test quality
+tests added: 2 · green against `$BASE` (assert nothing new): 1 (intentional: `checks three times before it loads the scripts when the tab is not known to have finished loading` guards `#59`'s preserved three-check rule on `'loading'`, `'unloaded'`, and `undefined`, and is the sole killer of the `tab.status ? 1 : PING_ATTEMPTS` mutant) · tautology shapes found: 0 · removal tests found: 0 · copy tests found: 0. The other new test (`loads the scripts after one failed check when the tab has finished loading, then checks up to three times`) fails against `$BASE` (`1d14305`) with `AssertionError` (`3 !== 1`) and kills both `revert-to-base` and `post-load-1` mutants. The only test-quality hygiene item is adding the missing file-top sandbox-limits note in `tests/popup.test.js:3-4` (Finding 1).
+
+## Before opening the PR
+- **CI readiness:** Green — both CI checks (`node --check` on every tracked `.js` file and `node --test tests/*.test.js` with 154/154 passing) succeed cleanly.
+- **Commit hygiene:** Working tree is clean (only this review doc will be untracked until committed); commit `f9ea68c` is tightly scoped to `#59`.
+- **Likely reviewer asks:** Manual browser confirmation of the already-open and still-loading Studio tab flows in Chrome and Firefox (Needs Further Investigation A).
+
+## Verdict
+**Ready to open a PR as-is.** Zero CRITICAL, HIGH, or MEDIUM findings block opening the PR. Finding 1 (**Comment hygiene — LOW, aggregated**) is optional to clean up before opening or skip. Complete the manual browser pass in Needs Further Investigation A before releasing.
