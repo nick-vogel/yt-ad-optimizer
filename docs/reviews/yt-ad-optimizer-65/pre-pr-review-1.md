@@ -1,0 +1,56 @@
+# Pre-PR review: yt-ad-optimizer#65 Keep the Guided Queue buttons in place when nothing changed
+
+**Branch:** `yt-ad-optimizer-65-keep-queue-buttons` vs `origin/main` (merge-base `88073ec` — yt-ad-optimizer#51 Speed up quiet detection with the same result (#57))
+**Reviewed at:** HEAD `6665126` (yt-ad-optimizer#65 Keep the Guided Queue buttons in place when nothing changed), clean working tree (0 uncommitted files, 0 untracked files), 2 files total, +209 / −25 (`lib/queue-ui.js`, `tests/queue-launcher.test.js`)
+**Reviewed against:** GitHub issue `nick-vogel/yt-ad-optimizer#65`, commit `6665126`, `content.js`, `lib/queue.js`, `lib/studio-ui.js`, `popup.js`, `docs/design-notes-v2.md`, and global rules (`~/.claude/rules/`, `~/.claude/docs/review/rules/`); no repo `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, or `.claude/rules/` present
+**Date:** 2026-12-30
+**Reviewer:** Gemini through Antigravity (Gemini 4 Neon) + verify pass
+
+## What was verified and how
+| Check | Method | Result |
+| --- | --- | --- |
+| Full unit suite at HEAD | `node --test tests/*.test.js` | 182/182 pass across 12 test files (34 suites), 0 fail, 0 skipped (2.2 s) |
+| JS syntax check (CI step) | `git ls-files -z '*.js' \| xargs -0 -r -n 1 -P 4 node --check` | passed (exit 0) |
+| Em-dash check in diff | `git diff 88073ec \| grep -n $'\xe2\x80\x94'` | 0 hits |
+| Phase 4.5 tautology oracle | Extracted `$BASE` (`88073ec`) via `git archive` into `mktemp -d` (no `git worktree add` per non-Claude reviewer rules), copied HEAD `tests/queue-launcher.test.js` into place, and ran `node --test tests/queue-launcher.test.js` | 3/23 new tests failed with real `AssertionError` against `$BASE` (`Skip was replaced`, `+ Add page was replaced`, `Skip was replaced`); 20/23 new tests passed at `$BASE` as intentional over-caching preservation guards (verified live by mutation oracle below); 28/28 existing tests passed; 0 removal tests, 0 copy tests, 0 tautology shapes |
+| Mutation oracle on `lib/queue-ui.js` | Ran 15 targeted mutants in `mktemp -d` (`no-drawn-reset-on-remount`, `no-videoId-in-key`, `no-titleText-in-key`, `no-nextText-in-key`, `stale-skipReason-closure`, `no-setSubtitle-on-cache-hit`, `skip-warn-toggle-off`, `alreadyDrawn-before-ensureMounted-list`, `alreadyDrawn-before-ensureMounted-bar`, `always-skip-list`, `always-skip-bar`, `no-bar-tag-vs-list-tag`, `never-cache-bar`, `never-cache-list`, `skip-updateTheme-when-connected`) against `tests/queue-launcher.test.js` | 14/15 mutants killed; the sole surviving mutant (`no-bar-tag-vs-list-tag`) is equivalent because the 4-element bar tuple and 2-element list tuple cannot collide in `JSON.stringify` |
+| Edge-case execution probes | Executed real `lib/queue.js` + `lib/queue-ui.js` in Node `vm` across 7 additional scenarios: `hide()` then identical re-render of bar and launcher; launcher ↔ bar transitions without `hide()`; repeated `collecting: true` preserving `Stop`/`×` and `collecting` ↔ idle transitions; `+ Add page` → `+ Add 2` → `+ Add page` mode callbacks; `editorOpen` `true` → `false` restoring bottom position without replacing buttons and zero `.q-sub` `textContent` writes when unchanged; `heading.title` update on rename; inactive queue hiding the pill | All 7/7 passed |
+| Whole-surface search | `git grep -n 'MidRollQueueUI\|queueUI\|queue-ui\|midroll-mgr-queue-host'` across `*.js`, plus inspection of `content.js` callers (`content.js:340-346`, `content.js:450-502`), `popup.js`, and `lib/studio-ui.js` | `lib/queue-ui.js` (`renderContentListLauncher` and `renderActiveQueueBar`) owns the entire Guided Queue pill and launcher DOM; `popup.html` queue buttons are static elements updated in place, and `lib/studio-ui.js` is tracked separately (`#50`) |
+| Live browser / YouTube Studio manual pass | not run | No live Chromium/Firefox or YouTube Studio session available in this environment (Needs Further Investigation A) |
+
+**Overall:** Every acceptance criterion and invariant in `nick-vogel/yt-ad-optimizer#65` holds: unchanged Studio mutations keep the exact same `<button>` elements in both the video-page pill and the Content list launcher, subtitle-only updates on a video page (editor open/closed and `ineligibleReason`) update `.q-sub` and the live `skipReason` in place without replacing buttons, video changes always rebuild the pill via `current.videoId`, and theme, timeline-overlap positioning, and remount after Studio removes the host still run on every settled change. All 182 unit tests pass at `HEAD` (`6665126`), 14 of 15 targeted mutants of `lib/queue-ui.js` are killed (the 15th is equivalent), and zero defects were found. The branch is ready to open a PR as-is.
+
+## Confirmed Issues
+None.
+
+## Needs Further Investigation
+
+### A. Live browser verification of keyboard focus, held clicks, theme, and timeline overlap in Chrome and Firefox — manual browser pass
+- **What remains unverified:** As documented in `tests/queue-launcher.test.js:6-7` and `665-666`, the Node `vm` fake DOM cannot observe real browser focus retention, held `mousedown` → `mouseup` click completion across a settled Studio mutation, Shadow DOM CSS layout, or live `ytve-timeline` geometry. Confirm manually on YouTube Studio:
+  1. On a queued video page, focus `Next Video` via keyboard (or hold the mouse button down on it) across a settled Studio DOM mutation and across opening/closing "Manage mid-rolls": focus remains on the button and releasing the mouse triggers navigation.
+  2. On the Content list with the Guided Queue launcher open, hold a click or keep keyboard focus on a launcher button across an unchanged Studio mutation: the button stays focused and the click fires on release.
+  3. On a video page in a short viewport where `ytve-timeline` overlaps the bottom-right corner, confirm the pill still flips between bottom (`16px`) and top (`12px`) and still switches light/dark theme when nothing in the queue changed.
+
+## Reviewed and Dismissed
+- **1. 20 of 23 new tests in `tests/queue-launcher.test.js:741-822` pass green against `$BASE` (`88073ec`)** — `$BASE` unconditionally rebuilt the pill on every render, so every "still updates when X changes / still rebuilds on video change / still remounts / still updates theme and position" rule was trivially true there and becomes a real regression risk only after `#65` introduces the `alreadyDrawn` cache. Proved non-tautological by the 15-mutant oracle: every guarded branch (`current.videoId`, `titleText`, `nextText`, `info` fields and `Start Selected` closure, `drawn = null` on remount, and `updateTheme` theme/timeline positioning) kills its corresponding mutant.
+- **2. `hide()` (`lib/queue-ui.js:86-91`) does not reset `drawn` or `skipReason`** — `hide()` sets `host = null`, so the next render always enters `ensureMounted(...)`'s mount path and resets `drawn = null` before `alreadyDrawn(...)` runs; `renderActiveQueueBar` always updates `skipReason = context.ineligibleReason` before `alreadyDrawn(...)`. Verified by execution probe #1 (`hide()` followed by identical re-render of both bar and launcher).
+- **3. `alreadyDrawn(['list', info])` relies on `JSON.stringify` (`lib/queue-ui.js:95-100`, `138`)** — Both production call sites (`content.js:341`, `content.js:467`) pass fresh flat object literals of primitives (`boolean`, `number`, `string`) in fixed property order, so equal state matches reliably, any field change or `collecting` ↔ idle transition misses and rebuilds, and serializing to a string prevents external mutation of `info` from aliasing `drawn`.
+- **4. `createPill` calls `box.replaceChildren(pill)` before `setSubtitle(subtitle, warning)` (`lib/queue-ui.js:117-118`) and `setSubtitle` assumes `box.querySelector('.q-sub')` is non-null (`lib/queue-ui.js:102-106`)** — `createPill` always inserts `<span class="q-sub"></span>` into `box`, and `alreadyDrawn` can return `true` for `'bar'` only after `createPill` populated `box` on a connected `host` (`ensureMounted` resets `drawn = null` whenever a fresh `box` is mounted).
+- **5. `updateTheme(editorOpen)` running before `alreadyDrawn(...)` (`lib/queue-ui.js:137`, `235`) and `setSubtitle` mutating `.q-sub` in place (`lib/queue-ui.js:102-106`, `244`)** — Toggling `.light` on `box`, updating `host.style.top`/`bottom`, and updating sibling `.q-sub` text/class leave `<button>` nodes connected without blurring focus or cancelling a held click; `setSubtitle` also guards `if (sub.textContent !== subtitle)` so unchanged text performs zero DOM writes (verified by execution probe #5).
+- **6. Added comments (`lib/queue-ui.js:93-94`, `lib/queue-ui.js:242`, `tests/queue-launcher.test.js:665-666`)** — All three are load-bearing under `comments-must-be-load-bearing` and `tests-state-a-rule`: they explain the browser click-release constraint, why non-rendered `videoId` is in the cache key, and the fake DOM's focus/mouse-press limits.
+- **7. Whole-surface check (`popup.js`, `lib/studio-ui.js`, `content.js`)** — `popup.html` queue buttons are static elements updated in place, and `lib/studio-ui.js` is tracked separately (`#50`). Both Guided Queue render surfaces in `lib/queue-ui.js` are covered.
+
+## Minor / nits
+- `tests/queue-launcher.test.js:784-791` tests the `Start Page` → `Start Selected` callback switch when `selectedCount` changes, while `+ Add page` → `+ Add N` (`onAddPage('visible')` → `onAddPage('selected')`) is covered only indirectly via the same `alreadyDrawn(['list', info])` rebuild (verified directly by execution probe #4).
+- `hide()` at `lib/queue-ui.js:86-91` leaves the previous `drawn` string in closure scope until the next `ensureMounted()` clears it; harmless in practice (a few dozen bytes) because `ensureMounted()` resets `drawn = null` before `alreadyDrawn()` can read it.
+
+## Test quality
+tests added: 23 (in `tests/queue-launcher.test.js`, `describe('Guided Queue pill after a page change')`) · green against `$BASE` (assert nothing new): 20 (intentional over-caching preservation guards: `$BASE` rebuilt unconditionally on every render, and 14/15 targeted mutants of `lib/queue-ui.js` are killed by this suite, with the 15th mutant equivalent) · red against `$BASE`: 3 (`with nothing new keeps the same buttons on a video page`, `with nothing new keeps the same buttons in the launcher`, `that changes only the second line keeps the buttons, and Skip gives the new reason`, each failing with a real `AssertionError`) · tautology shapes found: 0 · removal tests found: 0 · copy tests found: 0. Sandbox limits for focus and held mouse presses are documented at `tests/queue-launcher.test.js:665-666` alongside the file-top limits at `tests/queue-launcher.test.js:6-7`.
+
+## Before opening the PR
+- **CI readiness:** Green — both CI checks (`node --check` on every tracked `.js` file and `node --test tests/*.test.js` with 182/182 passing) succeed cleanly.
+- **Commit hygiene:** Working tree is clean (only this review doc will be untracked until committed); commit `6665126` is tightly scoped to `#65`.
+- **Likely reviewer asks:** Manual browser confirmation of keyboard focus retention and held clicks in Chrome and Firefox on YouTube Studio (Needs Further Investigation A).
+
+## Verdict
+**Ready to open a PR as-is.** Zero CRITICAL, HIGH, MEDIUM, or LOW findings block opening the PR. Complete the manual browser pass in Needs Further Investigation A before releasing.

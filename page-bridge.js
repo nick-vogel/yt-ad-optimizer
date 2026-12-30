@@ -294,7 +294,13 @@
   }
 
   function computeEnvelopeChunked(data, durationMs, windowMs, hopMs, onDone) {
-    var key = waveformKey(data, durationMs, windowMs, hopMs);
+    var key;
+    try {
+      key = waveformKey(data, durationMs, windowMs, hopMs);
+    } catch (err) {
+      onDone(err);
+      return;
+    }
     if (envelopeCache && envelopeCache.key === key) {
       onDone(null, envelopeCache);
       return;
@@ -384,7 +390,7 @@
 
       computeEnvelopeChunked(data, durationMs, windowMs, hopMs, function (err, env) {
         if (err) {
-          done(false, (err && err.message) || 'Envelope computation failed');
+          done(false, (err && err.message) || 'Envelope computation failed', { unreadable: true });
           return;
         }
         done(true, 'ok', env);
