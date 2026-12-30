@@ -186,6 +186,7 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
   const pendingGets = [];
   const timers = new Map();
   let timerId = 0;
+  let nowMs = 0;
   const observers = [];
   let onMessage = null;
   let onStorageChanged = null;
@@ -213,7 +214,7 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
     atob,
-    setTimeout: (fn) => { timers.set(++timerId, fn); return timerId; },
+    setTimeout: (fn, ms) => { timers.set(++timerId, { fn, dueMs: nowMs + (ms || 0) }); return timerId; },
     clearTimeout: (id) => timers.delete(id),
     setInterval: () => 0,
     clearInterval() {},
@@ -302,7 +303,16 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
   function runTimers() {
     const due = [...timers.values()];
     timers.clear();
-    due.forEach((fn) => fn());
+    due.forEach((timer) => timer.fn());
+  }
+
+  // Unlike runTimers(), waits out each timer's delay, so it can tell a short wait from a long one.
+  async function advanceOneMs() {
+    nowMs++;
+    for (const [id, timer] of [...timers]) {
+      if (timer.dueMs <= nowMs && timers.delete(id)) timer.fn();
+    }
+    await new Promise((resolve) => { setImmediate(resolve); });
   }
 
   // Run queued timers (the status broadcast debounce) until none are left.
@@ -336,6 +346,16 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
         await new Promise((resolve) => { setImmediate(resolve); });
         runTimers();
       }
+    },
+    // How long after a Studio page change the bar gets its next plan.
+    msUntilPlanAfterMutation: async () => {
+      const plansBefore = bar.plans.length;
+      observers.forEach((cb) => cb([]));
+      for (let ms = 1; ms <= 2000; ms++) {
+        await advanceOneMs();
+        if (bar.plans.length > plansBefore) return ms;
+      }
+      return null;
     },
     studioMutation: () => { observers.forEach((cb) => cb([])); settle(); },
   };
@@ -399,6 +419,22 @@ describe('Waveform analysis in the mid-roll editor', () => {
     bridge.envelope = waveform('b', 400);
     const after = await preview(page, 600);
     assert.ok(after.additionsCount < before.additionsCount, 'the second waveform has fewer pauses');
+  });
+});
+
+describe('First plan for a newly opened mid-roll editor', () => {
+  // The fake bridge answers at once, so this times only content.js's own waits.
+  it('starts as soon as the page settles, while later page changes wait another 180 ms', async () => {
+    const bridge = { snapshot: { panelFound: true, durationMs: 600000, fps: 30, renderData: [] } };
+    const page = loadContentScript({ bridge, settings: { strategy: 'interval', intervalSec: 60, intervalStartSec: 60 } });
+    const editorOpen = page.doc.querySelectorAll;
+    page.doc.querySelectorAll = () => [];
+    page.studioMutation();
+    await page.settlePlans();
+
+    page.doc.querySelectorAll = editorOpen;
+    assert.equal(await page.msUntilPlanAfterMutation(), 451);
+    assert.equal(await page.msUntilPlanAfterMutation(), 450 + 180);
   });
 });
 

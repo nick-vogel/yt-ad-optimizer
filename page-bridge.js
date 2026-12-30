@@ -357,8 +357,8 @@
     var windowMs = payload && payload.windowMs > 0 ? payload.windowMs : DEFAULT_WINDOW_MS;
     var hopMs = payload && payload.hopMs > 0 ? payload.hopMs : DEFAULT_HOP_MS;
     var attempts = 0;
-    var MAX_ATTEMPTS = 8; // ~4s at 500ms while Studio hydrates waveform data
-    var RETRY_MS = 500;
+    var MAX_ATTEMPTS = 36; // 35 waits of 100 ms: 3.5 s while Studio hydrates waveform data
+    var RETRY_MS = 100;
 
     function attempt() {
       var panel = findActivePanel();
