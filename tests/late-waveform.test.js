@@ -81,6 +81,7 @@ async function openEditor({ settings = QUIET, durationMs = 0, waveform = null } 
     ResizeObserver: class { observe() {} disconnect() {} },
     getComputedStyle: () => ({ backgroundColor: 'rgb(0, 0, 0)' }),
     Date: { now: () => clock },
+    performance: { now: () => clock },
     setTimeout: (fn, ms) => addTimer(fn, ms),
     setInterval: (fn, ms) => addTimer(fn, ms, ms),
     clearTimeout: (id) => timers.delete(id),
