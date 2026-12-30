@@ -420,8 +420,7 @@ describe('guide curves over long silences', () => {
   const DURATION_SEC = 40 * 60;
   const QUIET_TO = 35 * 60;
 
-  // Medium and Light list their targets the way Aggressive does. Every Min works its targets out.
-  for (const curve of ['aggressive', 'every_min']) {
+  for (const curve of ['aggressive', 'medium', 'light', 'every_min']) {
     it(curve + ' fills every target whose whole window is quiet', () => {
       for (let fromSec = 307; fromSec <= 397; fromSec += 10) {
         const analysis = longSilence({ durationSec: DURATION_SEC, fromSec, toSec: QUIET_TO, level: QUIET_LEVELS['room tone'] });

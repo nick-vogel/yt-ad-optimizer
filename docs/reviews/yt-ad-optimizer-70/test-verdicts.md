@@ -116,17 +116,17 @@ All 211 tests on `main` at `71a72f3`, 2026-12-30.
 | enforces sponsor exclusion in quiet DP, interval, and curve candidate snapping |  | keep | 147 | 3 |  |
 | enforces minimum spacing between curve placements and removes manual slots near auto slots in spacing cleanup |  | keep | 148 | 1 |  |
 | skips re-migration when already migrated and clamps legacy pacing speed |  | keep | 13 | 5 |  |
-| aggressive fills every target whose whole window is quiet (digital zero) | good: #45 | delete | 82 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
-| aggressive fills every target whose whole window is quiet (constant level) | good: #45 | delete | 91 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
+| aggressive fills every target whose whole window is quiet (digital zero) | good: #45 | delete | 82 | 0 | `aggressive` with room tone fails on every break this one noticed |
+| aggressive fills every target whose whole window is quiet (constant level) | good: #45 | delete | 91 | 0 | `aggressive` with room tone fails on every break this one noticed |
 | aggressive fills every target whose whole window is quiet (room tone) | good: #45 | keep | 93 | 0 |  |
-| medium fills every target whose whole window is quiet (digital zero) | good: #45 | delete | 84 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
-| medium fills every target whose whole window is quiet (constant level) | good: #45 | delete | 93 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
-| medium fills every target whose whole window is quiet (room tone) | good: #45 | delete | 95 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
-| light fills every target whose whole window is quiet (digital zero) | good: #45 | delete | 84 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
-| light fills every target whose whole window is quiet (constant level) | good: #45 | delete | 93 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
-| light fills every target whose whole window is quiet (room tone) | good: #45 | delete | 95 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
-| every_min fills every target whose whole window is quiet (digital zero) | good: #45 | delete | 82 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
-| every_min fills every target whose whole window is quiet (constant level) | good: #45 | delete | 91 | 0 | `aggressive` and `every_min` with room tone fail on every break this one noticed |
+| medium fills every target whose whole window is quiet (digital zero) | good: #45 | delete | 84 | 0 | `medium` with room tone fails on every break this one noticed |
+| medium fills every target whose whole window is quiet (constant level) | good: #45 | delete | 93 | 0 | `medium` with room tone fails on every break this one noticed |
+| medium fills every target whose whole window is quiet (room tone) | good: #45 | keep | 95 | 0 |  |
+| light fills every target whose whole window is quiet (digital zero) | good: #45 | delete | 84 | 0 | `light` with room tone fails on every break this one noticed |
+| light fills every target whose whole window is quiet (constant level) | good: #45 | delete | 93 | 0 | `light` with room tone fails on every break this one noticed |
+| light fills every target whose whole window is quiet (room tone) | good: #45 | keep | 95 | 0 |  |
+| every_min fills every target whose whole window is quiet (digital zero) | good: #45 | delete | 82 | 0 | `every_min` with room tone fails on every break this one noticed |
+| every_min fills every target whose whole window is quiet (constant level) | good: #45 | delete | 91 | 0 | `every_min` with room tone fails on every break this one noticed |
 | every_min fills every target whose whole window is quiet (room tone) | good: #45 | keep | 93 | 0 |  |
 | fills a target inside a 40 s pause wherever the pause sits around it | good: #45 | keep | 95 | 0 |  |
 | uses the free part of a quiet window next to an existing slot | good: #45 | keep | 97 | 0 |  |
