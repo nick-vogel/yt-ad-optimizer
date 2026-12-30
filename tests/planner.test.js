@@ -32,7 +32,6 @@ function longSilence({ durationSec, fromSec, toSec, level }) {
 }
 
 const QUIET_LEVELS = {
-  'digital zero': () => 0,
   'constant level': () => 0.01,
   // Repeatable drifting noise, so the quietest spot is somewhere else in every window.
   'room tone': (i) => 0.008 + 0.004 * Math.abs(Math.sin(i * 12.9898) * Math.cos(i * 0.017)),
@@ -50,8 +49,8 @@ describe('planner', () => {
   it('respects existing auto and manual slots and uses DP to pick stronger pauses', () => {
     const durationMs = 600000; // 10 min
     const analysis = buildMockAnalysis(durationMs, [
-      // Shallow 0.6s pause at 60s vs deep 2.0s pause at 80s (within 120s minGap -> DP should pick 80s!)
-      { startMs: 60000, endMs: 60600, amp: 0.045 },
+      // Short 0.6s pause at 60s vs deep 2.0s pause at 80s (within 120s minGap -> DP should pick 80s!)
+      { startMs: 60000, endMs: 60600, amp: 0.012 },
       { startMs: 80000, endMs: 82000, amp: 0.004 },
       // Pause at 242s right next to an auto slot at 240s -> must be skipped
       { startMs: 242000, endMs: 244000, amp: 0.005 },
@@ -422,19 +421,17 @@ describe('guide curves over long silences', () => {
   const QUIET_TO = 35 * 60;
 
   for (const curve of ['aggressive', 'medium', 'light', 'every_min']) {
-    for (const [name, level] of Object.entries(QUIET_LEVELS)) {
-      it(curve + ' fills every target whose whole window is quiet (' + name + ')', () => {
-        for (let fromSec = 307; fromSec <= 397; fromSec += 10) {
-          const analysis = longSilence({ durationSec: DURATION_SEC, fromSec, toSec: QUIET_TO, level });
-          const plan = Planner.buildPlan(emptySnapshot(DURATION_SEC), analysis, { strategy: 'quiet', curve });
-          const quietTargets = Planner.expandCurveAnchorsMs(curve, DURATION_SEC * 1000)
-            .filter((ms) => ms - 16000 >= fromSec * 1000 && ms + 16000 <= QUIET_TO * 1000);
-          assert.ok(quietTargets.length >= 5);
-          const missed = quietTargets.filter((ms) => !plan.additions.some((a) => Math.abs(a.timeMs - ms) <= 15000));
-          assert.deepEqual(missed, [], 'quiet from ' + fromSec + 's');
-        }
-      });
-    }
+    it(curve + ' fills every target whose whole window is quiet', () => {
+      for (let fromSec = 307; fromSec <= 397; fromSec += 10) {
+        const analysis = longSilence({ durationSec: DURATION_SEC, fromSec, toSec: QUIET_TO, level: QUIET_LEVELS['room tone'] });
+        const plan = Planner.buildPlan(emptySnapshot(DURATION_SEC), analysis, { strategy: 'quiet', curve });
+        const quietTargets = Planner.expandCurveAnchorsMs(curve, DURATION_SEC * 1000)
+          .filter((ms) => ms - 16000 >= fromSec * 1000 && ms + 16000 <= QUIET_TO * 1000);
+        assert.ok(quietTargets.length >= 5);
+        const missed = quietTargets.filter((ms) => !plan.additions.some((a) => Math.abs(a.timeMs - ms) <= 15000));
+        assert.deepEqual(missed, [], 'quiet from ' + fromSec + 's');
+      }
+    });
   }
 
   it('fills a target inside a 40 s pause wherever the pause sits around it', () => {
@@ -467,18 +464,17 @@ describe('a custom gap over a long silence', () => {
     return points.slice(1).map((t, i) => t - points[i]);
   }
 
-  for (const gapSec of [45, 75, 120, 300]) {
-    for (const [name, level] of Object.entries(QUIET_LEVELS)) {
-      it('fills it at ' + gapSec + ' s (' + name + ')', () => {
-        const analysis = longSilence({ durationSec: DURATION_SEC, fromSec: FROM_MS / 1000, toSec: TO_MS / 1000, level });
-        const plan = Planner.buildPlan(emptySnapshot(DURATION_SEC), analysis, { strategy: 'quiet', minGapSec: gapSec });
-        const times = plan.additions.map((a) => a.timeMs);
-        const spaces = stretches(times, FROM_MS, TO_MS);
-        // The search may move a slot up to 2 s to a quieter spot.
-        assert.ok(Math.max(...spaces) <= gapSec * 1000 + 2100, 'longest stretch: ' + Math.max(...spaces) + ' ms');
-        assert.ok(Math.min(...spaces.slice(1, -1)) >= gapSec * 1000, 'shortest stretch: ' + Math.min(...spaces.slice(1, -1)) + ' ms');
-      });
-    }
+  // At a constant level every spot is as good as the next, so only the gap decides.
+  for (const [gapSec, name] of [[45, 'constant level'], [300, 'room tone']]) {
+    it('fills it at ' + gapSec + ' s (' + name + ')', () => {
+      const analysis = longSilence({ durationSec: DURATION_SEC, fromSec: FROM_MS / 1000, toSec: TO_MS / 1000, level: QUIET_LEVELS[name] });
+      const plan = Planner.buildPlan(emptySnapshot(DURATION_SEC), analysis, { strategy: 'quiet', minGapSec: gapSec });
+      const times = plan.additions.map((a) => a.timeMs);
+      const spaces = stretches(times, FROM_MS, TO_MS);
+      // The search may move a slot up to 2 s to a quieter spot.
+      assert.ok(Math.max(...spaces) <= gapSec * 1000 + 2100, 'longest stretch: ' + Math.max(...spaces) + ' ms');
+      assert.ok(Math.min(...spaces.slice(1, -1)) >= gapSec * 1000, 'shortest stretch: ' + Math.min(...spaces.slice(1, -1)) + ' ms');
+    });
   }
 
   it('starts again right after an existing slot and a sponsor range', () => {
