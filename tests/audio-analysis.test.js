@@ -31,6 +31,41 @@ function makeSyntheticWaveform({ durationSec, sampleRate = 100, speechAmp = 0.25
   return samples;
 }
 
+function referenceThresholds(db, globalThresholdDb, hopMs = 50, localWindowMs = 30000, minContrastDb = 12) {
+  const halfWin = Math.max(1, Math.round((localWindowMs / 2) / hopMs));
+  const n = db.length;
+  const out = new Float32Array(n);
+  const hist = new Int32Array(201);
+  const quantile = (total, p) => {
+    const target = Math.max(1, Math.ceil((p / 100) * total));
+    let acc = 0;
+    for (let b = 0; b < 201; b++) {
+      acc += hist[b];
+      if (acc >= target) return -100 + b * 0.5;
+    }
+    return 0;
+  };
+  for (let i = 0; i < n; i++) {
+    hist.fill(0);
+    const lo = Math.max(0, i - halfWin);
+    const hi = Math.min(n - 1, i + halfWin);
+    for (let j = lo; j <= hi; j++) {
+      const v = db[j] < -100 ? -100 : db[j] > 0 ? 0 : db[j];
+      hist[Math.round((v + 100) * 2)]++;
+    }
+    const count = hi - lo + 1;
+    const f = quantile(count, 10);
+    const s = quantile(count, 80);
+    if (s - f >= minContrastDb) {
+      const t = Math.min(f + 6, s - minContrastDb);
+      out[i] = t < -60 ? -60 : t > -18 ? -18 : t;
+    } else {
+      out[i] = globalThresholdDb;
+    }
+  }
+  return out;
+}
+
 // Asks page-bridge.js for the envelope of this waveform. turns is how often the bridge handed the
 // page a turn before it answered, and waitedMs is the total time its waits took, which the test does
 // not sit through. waitTakes turns the wait the bridge asked for into the wait it got, and clock turns
@@ -219,6 +254,39 @@ describe('audio-analysis', () => {
     assert.equal(analysis.runs.length, 1);
     assert.ok(Math.abs(analysis.runs[0].startMs - (11 * 3600 + 55 * 60) * 1000) <= 100);
     assert.ok(elapsed < 2000, `12h analysis took too long: ${elapsed}ms`);
+  });
+
+  it('finds the same quiet parts as a full scan of the loudness levels at every hop', () => {
+    let seed = 51;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const envelopeOf = (length, levelAt) => ({ rms: Float32Array.from({ length }, (_, i) => levelAt(i)), hopMs: 50 });
+    const speech = (i) => (i % 400 < 60 ? 0.004 : 0.3) * (0.5 + random());
+
+    // The default window is 601 hops: the hop itself and 300 on each side.
+    const analyzed = {
+      'speech with pauses': envelopeOf(5000, speech),
+      'shorter than half a window': envelopeOf(250, speech),
+      'one hop short of a window': envelopeOf(600, speech),
+      'exactly one window': envelopeOf(601, speech),
+      'one hop past a window': envelopeOf(602, speech),
+      'any level from 0 to -100 dB': envelopeOf(5000, () => 10 ** (-5 * random())),
+      // 12 to 18 dB between speech and background: only there does the speech level set the threshold.
+      'soft speech over noise after a loud part': envelopeOf(5000, (i) => (i < 1000 ? 0.5 : i % 400 < 100 ? 0.017 : 0.1) * (0.5 + random())),
+      'long silence between speech': envelopeOf(5000, (i) => (i > 1000 && i < 4000 ? 0 : speech(i))),
+      'constant sound that drops once': envelopeOf(3000, (i) => (i < 1500 ? 0.3 : 0.001)),
+      'steady rise and fall': envelopeOf(4000, (i) => 10 ** (-5 * Math.abs(1 - i / 2000))),
+      'infinite samples': envelopeOf(3000, (i) => (i % 500 < 2 ? Infinity : i % 500 === 250 || i % 500 === 251 ? -Infinity : speech(i))),
+      'dense infinite samples': envelopeOf(3000, (i) => (i % 97 === 0 ? Infinity : speech(i))),
+    };
+    for (const [name, envelope] of Object.entries(analyzed)) {
+      const analysis = Audio.analyzeEnvelope(envelope);
+      assert.equal(analysis.ok, true, name);
+      assert.deepEqual(
+        analysis.thresholds,
+        referenceThresholds(analysis.db, analysis.globalThresholdDb, analysis.hopMs),
+        name
+      );
+    }
   });
 
   it('round-trips RMS envelopes through Uint16 base64 codec with negligible error', () => {
