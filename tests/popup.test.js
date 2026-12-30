@@ -1,0 +1,162 @@
+'use strict';
+
+// Runs the real popup.html markup and popup.js with chrome stubs. The popup is open on tab 7, on a
+// 20-minute video with the mid-roll editor open.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { ROOT, createDom, parseInto, runFiles } = require('./helpers/fake-dom.js');
+
+const OWN_TAB = { tab: { id: 7 } };
+const OTHER_TAB = { tab: { id: 8 } };
+const PLAN = { ok: true, strategy: 'interval', additionsCount: 19, removalsCount: 0, existingCount: 0, skippedCount: 0, skippedDetail: '' };
+
+function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false }, logs = [], holdPreviews = false } = {}) {
+  const doc = createDom();
+  const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
+  parseInto(doc.body, html.slice(html.indexOf('<body'), html.indexOf('<script')));
+  const timers = [];
+  const saves = [];
+  const previews = [];
+  let onMessage = null;
+  const sandbox = {
+    console: { log() {}, warn() {}, error() {} },
+    // The notice hides itself on the only timer over a second. Leave that one out.
+    setTimeout: (fn, ms) => { timers.push(ms > 1000 ? null : fn); return timers.length; },
+    clearTimeout: (id) => { if (id) timers[id - 1] = null; },
+    document: doc,
+    addEventListener() {},
+    Event,
+    chrome: {
+      runtime: { lastError: null, onMessage: { addListener: (fn) => { onMessage = fn; } } },
+      tabs: {
+        query: (_q, cb) => cb([{ id: 7, url: 'https://studio.youtube.com/video/abc12345/edit' }]),
+        create() {},
+        sendMessage: (_tabId, msg, cb) => {
+          if (msg.type === 'ping') cb({ alive: true });
+          else if (msg.type === 'checkReady') cb({ ready: true, reason: 'Ready', durationSec: 1200, runState, logs });
+          else if (msg.type === 'getQueue') cb({ queue: null, summary: null, current: null });
+          else if (msg.type === 'preview') { if (holdPreviews) previews.push(() => cb(PLAN)); else cb(PLAN); }
+        },
+      },
+      storage: {
+        sync: {
+          get: (_k, cb) => cb({ settingsV2: Object.assign({ strategy: 'interval', intervalSec: 60, intervalStartSec: 60 }, settings) }),
+          set: (obj, cb) => { saves.push(JSON.parse(JSON.stringify(obj.settingsV2))); if (cb) cb(); },
+        },
+        onChanged: { addListener() {} },
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  runFiles(sandbox, ['lib/slot-model.js', 'lib/audio-analysis.js', 'lib/planner.js', 'popup.js']);
+  // Timers are only cleared in place, so an id keeps pointing at its own timer.
+  let ran = 0;
+  const settle = () => { while (ran < timers.length) { const fn = timers[ran++]; if (fn) fn(); } };
+  settle();
+  const el = (id) => doc.getElementById(id);
+  return {
+    el,
+    saves,
+    previews,
+    receive: (msg, sender) => { onMessage(msg, sender); settle(); },
+    type: (id, value) => { el(id).value = value; el(id).dispatchEvent(new Event('input')); settle(); },
+    notice: () => (el('notice').hidden ? null : el('notice').textContent),
+  };
+}
+
+const running = { state: 'running', mode: 'insert', done: 7, total: 59, confirmed: 7, skipped: 0, canRevert: false };
+const idle = { state: 'idle', mode: 'insert', done: 8, total: 8, confirmed: 8, skipped: 0, canRevert: true };
+
+// What content.js sends at the end of a run, in order.
+function finishRun(popup, sender) {
+  popup.receive({ type: 'progress', progress: idle }, sender);
+  popup.receive({ type: 'log', text: 'Added 8/8 slots. Review and click Continue/Save in Studio.', level: 'info' }, sender);
+  popup.receive({ type: 'log', text: '=== Complete ===', level: 'info' }, sender);
+  popup.receive({ type: 'done', runState: idle }, sender);
+}
+
+describe('popup messages from Studio tabs', () => {
+  it('follows its own tab and ignores another one', () => {
+    const popup = openPopup();
+    const closed = { type: 'status', ready: false, info: 'Open the mid-roll ad slots editor', durationSec: 0, runState: { state: 'idle' } };
+    assert.equal(popup.el('status').textContent, 'Editor open');
+
+    popup.receive(closed, OTHER_TAB);
+    assert.equal(popup.el('status').textContent, 'Editor open');
+    assert.equal(popup.el('connected').hidden, false);
+
+    popup.receive(closed, OWN_TAB);
+    assert.equal(popup.el('status').textContent, 'Editor closed');
+    assert.equal(popup.el('connected').hidden, true);
+  });
+
+  it('shows no run, log line or end notice from another tab', () => {
+    const popup = openPopup();
+    popup.receive({ type: 'progress', progress: running }, OTHER_TAB);
+    assert.equal(popup.el('progress').hidden, true);
+    finishRun(popup, OTHER_TAB);
+    assert.equal(popup.notice(), null);
+    assert.equal(popup.el('history').textContent, 'No activity yet.');
+
+    popup.receive({ type: 'progress', progress: running }, OWN_TAB);
+    assert.equal(popup.el('progress').hidden, false);
+    assert.equal(popup.el('runCount').textContent, '7 of 59');
+  });
+
+  it('checks the sponsor range against the video in its own tab', () => {
+    const popup = openPopup();
+    popup.receive({ type: 'status', ready: true, info: 'Ready', durationSec: 600, runState: { state: 'idle' } }, OTHER_TAB);
+    popup.type('from', '12:00');
+    popup.type('to', '13:00');
+    assert.equal(popup.el('to').getAttribute('aria-invalid'), 'false');
+    assert.equal(popup.el('apply').disabled, false);
+  });
+});
+
+describe('popup notice at the end of a run', () => {
+  it('shows the result of a run', () => {
+    const popup = openPopup();
+    popup.receive({ type: 'progress', progress: running }, OWN_TAB);
+    finishRun(popup, OWN_TAB);
+    assert.equal(popup.notice(), 'Added 8/8 slots. Review and click Continue/Save in Studio.');
+  });
+
+  it('shows the result of a run that was already going when the popup opened', () => {
+    const popup = openPopup({ runState: running, logs: [{ text: '=== Starting interval run ===', level: 'info' }] });
+    assert.equal(popup.el('progress').hidden, false);
+    finishRun(popup, OWN_TAB);
+    assert.equal(popup.notice(), 'Added 8/8 slots. Review and click Continue/Save in Studio.');
+  });
+
+  it('says why a run had nothing to do', () => {
+    const popup = openPopup();
+    popup.receive({ type: 'log', text: 'No new slots to add with current settings.', level: 'info' }, OWN_TAB);
+    popup.receive({ type: 'log', text: '=== Complete ===', level: 'info' }, OWN_TAB);
+    popup.receive({ type: 'done', runState: { state: 'idle', canRevert: false } }, OWN_TAB);
+    assert.equal(popup.notice(), 'No new slots to add with current settings.');
+  });
+});
+
+describe('popup number boxes', () => {
+  it('saves 1e2 as 100', () => {
+    const popup = openPopup();
+    for (const [id, key] of [['every', 'intervalSec'], ['start', 'intervalStartSec'], ['pace', 'pacingMs']]) {
+      popup.type(id, '1e2');
+      assert.equal(popup.el(id).getAttribute('aria-invalid'), 'false');
+      assert.equal(popup.saves.at(-1)[key], 100);
+    }
+  });
+
+  it('keeps the error and a disabled button when a preview arrives after an invalid value', () => {
+    const popup = openPopup({ holdPreviews: true });
+    assert.equal(popup.previews.length, 1);
+    popup.type('every', '0');
+    popup.previews[0]();
+    assert.equal(popup.el('apply').disabled, true);
+    assert.equal(popup.el('diff').textContent, 'Check the value for interval.');
+  });
+});
