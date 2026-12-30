@@ -61,3 +61,13 @@ Requires Node.js (no `npm install` or build step needed):
 ```bash
 node --test tests/*.test.js
 ```
+
+## Building the Store Packages (Developers)
+
+Set the new version in `manifest.json`, `README.md` and the fallback in `content.js`, and commit it. Then:
+
+```bash
+node scripts/package.js
+```
+
+This builds the Chrome and Firefox zips from the last commit into `dist/<version>/`. Add a commit after the command to build from another one. It uploads nothing, and it stops without writing a zip when the versions differ, a new file is on neither list in `scripts/package.js`, a zip for that version already exists, or Mozilla's add-on linter reports something new. The linter is downloaded with `npx`, so it needs a network connection.
