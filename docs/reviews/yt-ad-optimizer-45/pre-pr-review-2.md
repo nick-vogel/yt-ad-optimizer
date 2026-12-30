@@ -454,3 +454,20 @@
 
 ## Verdict
 **Not ready to merge** — 2 MEDIUM merge blockers (`#1` duplicate timeline overlay after extension update during in-flight refresh, `#2` two-tab Guided Queue redraw ping-pong and cleared-queue resurrection) and 4 LOW follow-ups (`#3` `buildIntervalPlan` start-slot allowance masking a second existing slot, `#4` double-click `Add` concurrency, `#5` Studio bar stuck in config view when popup starts a run with bar input focused, `#6` `1e2` parsed as `1` in Studio bar number inputs). Fix `#1` and `#2` before opening/merging the PR; `#3`–`#6` can follow up.
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `f877e0d` | Red before, green after: two new tests in `tests/studio-bar.test.js` (late `snapshot`, late `geometry`) and `repro/break-1` | 0 | fixed, proved by execution |
+| 2 (MEDIUM) | `acebbcf` | Red before, green after: two new tests in `tests/queue-launcher.test.js` (two tabs redrawing, queue ended during a redraw) and `repro/break-2`. A third test fails when the Content list reset is removed | 2 | fixed, proved by execution |
+| 3 to 6 (LOW) | none | Not fixed in this round | 0 | open |
+
+Full suite after both fixes: 144 of 144 pass. No file under `lib/` changed in this round.
+
+## Approach decisions
+
+- Finding 1: one check, after the `geometry` answer in `refreshOverlayOnly`. `refreshEmbeddedSurface` always ends there, so a check after its own wait added nothing: both new tests pass without it. The timer clearing in the brief is left out too, since a late timer enters `refreshEmbeddedSurface`, which already checks at the top.
+- Finding 2: a tab saves its video in the queue once, when it lands on the page (`landedVideoId`). The value resets on the Content list, which is where a new queue starts, so `onClear`, `clearQueue` and the URL timer need no reset of their own.
+- Finding 2: the landing is recorded even when there is no active queue, so a queue that another tab starts later is not changed by a tab that was already open.
+- Finding 2, known limit from the brief: if a tab opens a queue video at the moment another tab ends the queue, that first save can still bring the queue back.
