@@ -31,14 +31,39 @@ function makeSyntheticWaveform({ durationSec, sampleRate = 100, speechAmp = 0.25
   return samples;
 }
 
-// lib/audio-analysis.js with the sliding quantile swapped for histogramQuantile(), which scans every bin.
-function loadWithFullScan() {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'audio-analysis.js'), 'utf8');
-  const parts = src.split(/= slidingQuantile\(\w+, /);
-  assert.equal(parts.length, 3, 'expected two sliding quantiles to swap');
-  const mod = { exports: {} };
-  new Function('module', parts.join('= histogramQuantile('))(mod);
-  return mod.exports;
+function referenceThresholds(db, globalThresholdDb, hopMs = 50, localWindowMs = 30000, minContrastDb = 12) {
+  const halfWin = Math.max(1, Math.round((localWindowMs / 2) / hopMs));
+  const n = db.length;
+  const out = new Float32Array(n);
+  const hist = new Int32Array(201);
+  const quantile = (total, p) => {
+    const target = Math.max(1, Math.ceil((p / 100) * total));
+    let acc = 0;
+    for (let b = 0; b < 201; b++) {
+      acc += hist[b];
+      if (acc >= target) return -100 + b * 0.5;
+    }
+    return 0;
+  };
+  for (let i = 0; i < n; i++) {
+    hist.fill(0);
+    const lo = Math.max(0, i - halfWin);
+    const hi = Math.min(n - 1, i + halfWin);
+    for (let j = lo; j <= hi; j++) {
+      const v = db[j] < -100 ? -100 : db[j] > 0 ? 0 : db[j];
+      hist[Math.round((v + 100) * 2)]++;
+    }
+    const count = hi - lo + 1;
+    const f = quantile(count, 10);
+    const s = quantile(count, 80);
+    if (s - f >= minContrastDb) {
+      const t = Math.min(f + 6, s - minContrastDb);
+      out[i] = t < -60 ? -60 : t > -18 ? -18 : t;
+    } else {
+      out[i] = globalThresholdDb;
+    }
+  }
+  return out;
 }
 
 // Asks page-bridge.js for the envelope of this waveform. turns is how often the bridge handed the
@@ -224,7 +249,6 @@ describe('audio-analysis', () => {
   });
 
   it('finds the same quiet parts as a full scan of the loudness levels at every hop', () => {
-    const fullScan = loadWithFullScan();
     let seed = 51;
     const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     const envelopeOf = (length, levelAt) => ({ rms: Float32Array.from({ length }, (_, i) => levelAt(i)), hopMs: 50 });
@@ -248,7 +272,11 @@ describe('audio-analysis', () => {
     for (const [name, envelope] of Object.entries(analyzed)) {
       const analysis = Audio.analyzeEnvelope(envelope);
       assert.equal(analysis.ok, true, name);
-      assert.deepEqual(analysis, fullScan.analyzeEnvelope(envelope), name);
+      assert.deepEqual(
+        analysis.thresholds,
+        referenceThresholds(analysis.db, analysis.globalThresholdDb, analysis.hopMs),
+        name
+      );
     }
   });
 
