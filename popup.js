@@ -62,7 +62,6 @@
   var noticeTimer = null;
   var previewToken = 0;
   var previewDebounce = null;
-  var prevRunStateName = 'idle';
 
   // ─── Disclosures & Notices ───────────────────────────────────
 
@@ -231,8 +230,15 @@
     };
   }
 
+  // The same reading of the box as validateControls: 1e2 is 100, and 60.5 is not a whole number.
+  function readWholeNumber(id) {
+    var raw = $(id).value.trim();
+    var n = Number(raw);
+    return raw !== '' && Number.isInteger(n) ? n : NaN;
+  }
+
   function readControlsIntoSettings(changedId) {
-    var qGap = parseInt($('minGap').value, 10);
+    var qGap = readWholeNumber('minGap');
     if (Number.isFinite(qGap) && qGap >= 5 && qGap <= 3600) {
       if (changedId === 'minGap') settings.preset = 'custom';
       settings.quietMinGapSec = qGap;
@@ -247,18 +253,18 @@
     if (settings.strategy === 'quiet') settings.quietAddEndpoints = epChecked;
     else if (settings.strategy === 'interval') settings.intervalAddEndpoints = epChecked;
 
-    var iSec = parseInt($('every').value, 10);
+    var iSec = readWholeNumber('every');
     if (Number.isFinite(iSec) && iSec >= 1 && iSec <= 1800) settings.intervalSec = iSec;
 
-    var iStart = parseInt($('start').value, 10);
+    var iStart = readWholeNumber('start');
     if (Number.isFinite(iStart) && iStart >= 0 && iStart <= 86400) settings.intervalStartSec = iStart;
 
     settings.intervalAvoidExisting = !!$('avoid').checked;
 
-    var cGap = parseInt($('gap').value, 10);
+    var cGap = readWholeNumber('gap');
     if (Number.isFinite(cGap) && cGap >= 5 && cGap <= 600) settings.cleanupMinGapSec = cGap;
 
-    var pMs = parseInt($('pace').value, 10);
+    var pMs = readWholeNumber('pace');
     if (Number.isFinite(pMs) && pMs >= 50 && pMs <= 2000) settings.pacingMs = pMs;
 
     var fromRaw = $('from').value.trim();
@@ -422,6 +428,7 @@
   }
 
   function renderDiffError(message) {
+    previewToken++; // a preview still on its way must not replace the error
     var diff = $('diff');
     diff.className = 'error';
     diff.title = '';
@@ -679,13 +686,9 @@
   }
 
   function updateRunState(nextState, fromDoneEvent) {
-    var next = nextState || { state: 'idle', canRevert: false };
-    var wasBusy = prevRunStateName !== 'idle';
-    var isBusy = next.state !== 'idle';
-    runState = next;
-    prevRunStateName = next.state;
+    runState = nextState || { state: 'idle', canRevert: false };
 
-    if (wasBusy && !isBusy && fromDoneEvent) {
+    if (fromDoneEvent && runState.state === 'idle') {
       var summaryEntry = null;
       for (var i = logEntries.length - 1; i >= 0; i--) {
         var t = logEntries[i].text;
@@ -706,10 +709,7 @@
     if (typeof durSec === 'number' && durSec > 0) {
       videoDurationSec = durSec;
     }
-    if (rs) {
-      runState = rs;
-      prevRunStateName = rs.state || 'idle';
-    }
+    if (rs) runState = rs;
     render();
   }
 
@@ -1030,8 +1030,10 @@
 
   // ─── Runtime Messages & Storage Sync ─────────────────────────
 
-  chrome.runtime.onMessage.addListener(function (msg) {
+  chrome.runtime.onMessage.addListener(function (msg, sender) {
     if (!msg) return;
+    // Every open Studio tab sends these. Follow only the one this popup was opened on.
+    if (sender.tab && sender.tab.id !== activeTabId) return;
     if (msg.type === 'status') {
       setStatus(msg.ready, msg.info, msg.runState, msg.durationSec);
     } else if (msg.type === 'log') {

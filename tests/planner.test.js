@@ -20,6 +20,32 @@ function buildMockAnalysis(durationMs, pauseDefs) {
   return Audio.analyzeEnvelope({ rms, hopMs, windowMs: 100, durationMs }, { minSilenceMs: 500 });
 }
 
+// A video with one long quiet stretch between two stretches of speech. `level(i)` is the loudness
+// of the quiet stretch at hop i.
+function longSilence({ durationSec, fromSec, toSec, level }) {
+  const hopMs = 50;
+  const rms = Float32Array.from({ length: (durationSec * 1000) / hopMs }, (_, i) => {
+    const sec = (i * hopMs) / 1000;
+    return sec >= fromSec && sec < toSec ? level(i) : 0.28;
+  });
+  return Audio.analyzeEnvelope({ rms, hopMs, windowMs: 100, durationMs: durationSec * 1000 }, { minSilenceMs: 500 });
+}
+
+const QUIET_LEVELS = {
+  'digital zero': () => 0,
+  'constant level': () => 0.01,
+  // Repeatable drifting noise, so the quietest spot is somewhere else in every window.
+  'room tone': (i) => 0.008 + 0.004 * Math.abs(Math.sin(i * 12.9898) * Math.cos(i * 0.017)),
+};
+
+function emptySnapshot(durationSec, slots = []) {
+  return Slots.normalizeSnapshot({
+    durationMs: durationSec * 1000,
+    fps: 30,
+    renderData: slots.map((s) => ({ placementTimeMs: s.ms, type: s.type || 'manual', manualMidrollQualityDisplayType: 'unknown' })),
+  });
+}
+
 describe('planner', () => {
   it('respects existing auto and manual slots and uses DP to pick stronger pauses', () => {
     const durationMs = 600000; // 10 min
@@ -388,5 +414,130 @@ describe('planner', () => {
     const clamped = Planner.migrateLegacySettings({ 'insert-speed': '9000' });
     assert.equal(clamped.pacingMs, 2000);
     assert.equal(clamped.migratedFromV1, true);
+  });
+});
+
+describe('guide curves over long silences', () => {
+  const DURATION_SEC = 40 * 60;
+  const QUIET_TO = 35 * 60;
+
+  for (const curve of ['aggressive', 'medium', 'light', 'every_min']) {
+    for (const [name, level] of Object.entries(QUIET_LEVELS)) {
+      it(curve + ' fills every target whose whole window is quiet (' + name + ')', () => {
+        for (let fromSec = 307; fromSec <= 397; fromSec += 10) {
+          const analysis = longSilence({ durationSec: DURATION_SEC, fromSec, toSec: QUIET_TO, level });
+          const plan = Planner.buildPlan(emptySnapshot(DURATION_SEC), analysis, { strategy: 'quiet', curve });
+          const quietTargets = Planner.expandCurveAnchorsMs(curve, DURATION_SEC * 1000)
+            .filter((ms) => ms - 16000 >= fromSec * 1000 && ms + 16000 <= QUIET_TO * 1000);
+          assert.ok(quietTargets.length >= 5);
+          const missed = quietTargets.filter((ms) => !plan.additions.some((a) => Math.abs(a.timeMs - ms) <= 15000));
+          assert.deepEqual(missed, [], 'quiet from ' + fromSec + 's');
+        }
+      });
+    }
+  }
+
+  it('fills a target inside a 40 s pause wherever the pause sits around it', () => {
+    for (let fromSec = 187; fromSec <= 223; fromSec++) {
+      const analysis = longSilence({ durationSec: 600, fromSec, toSec: fromSec + 40, level: QUIET_LEVELS['constant level'] });
+      const plan = Planner.buildPlan(emptySnapshot(600), analysis, { strategy: 'quiet', curve: 'aggressive' });
+      assert.equal(plan.additions.length, 1, 'pause from ' + fromSec + 's');
+      assert.ok(Math.abs(plan.additions[0].timeMs - 225000) <= 15000);
+    }
+  });
+
+  it('uses the free part of a quiet window next to an existing slot', () => {
+    const analysis = longSilence({ durationSec: 1200, fromSec: 110, toSec: 1100, level: QUIET_LEVELS['constant level'] });
+    // 40 s before the 6:45 target: only 6:50 to 7:00 is 45 s or more away from it.
+    const plan = Planner.buildPlan(emptySnapshot(1200, [{ ms: 365000, type: 'auto' }]), analysis, { strategy: 'quiet', curve: 'aggressive' });
+    const near = plan.additions.filter((a) => a.timeMs > 380000 && a.timeMs < 430000);
+    assert.equal(near.length, 1);
+    assert.ok(near[0].timeMs >= 410000 && near[0].timeMs <= 420000, 'placed at ' + near[0].timeMs);
+  });
+});
+
+describe('a custom gap over a long silence', () => {
+  const DURATION_SEC = 3600;
+  const FROM_MS = 307000;
+  const TO_MS = 3300000;
+
+  // Every stretch between neighbouring slots, and between them and the ends of the silence.
+  function stretches(timesMs, fromMs, toMs) {
+    const points = [fromMs, ...timesMs.filter((t) => t >= fromMs && t < toMs).sort((a, b) => a - b), toMs];
+    return points.slice(1).map((t, i) => t - points[i]);
+  }
+
+  for (const gapSec of [45, 75, 120, 300]) {
+    for (const [name, level] of Object.entries(QUIET_LEVELS)) {
+      it('fills it at ' + gapSec + ' s (' + name + ')', () => {
+        const analysis = longSilence({ durationSec: DURATION_SEC, fromSec: FROM_MS / 1000, toSec: TO_MS / 1000, level });
+        const plan = Planner.buildPlan(emptySnapshot(DURATION_SEC), analysis, { strategy: 'quiet', minGapSec: gapSec });
+        const times = plan.additions.map((a) => a.timeMs);
+        const spaces = stretches(times, FROM_MS, TO_MS);
+        // The search may move a slot up to 2 s to a quieter spot.
+        assert.ok(Math.max(...spaces) <= gapSec * 1000 + 2100, 'longest stretch: ' + Math.max(...spaces) + ' ms');
+        assert.ok(Math.min(...spaces.slice(1, -1)) >= gapSec * 1000, 'shortest stretch: ' + Math.min(...spaces.slice(1, -1)) + ' ms');
+      });
+    }
+  }
+
+  it('starts again right after an existing slot and a sponsor range', () => {
+    const analysis = longSilence({ durationSec: DURATION_SEC, fromSec: FROM_MS / 1000, toSec: TO_MS / 1000, level: QUIET_LEVELS['room tone'] });
+    const existing = { ms: 1000000, type: 'auto' };
+    const plan = Planner.buildPlan(emptySnapshot(DURATION_SEC, [existing]), analysis, {
+      strategy: 'quiet', minGapSec: 300, sponsorStartSec: 2000, sponsorEndSec: 2100, sponsorBufferSec: 35,
+    });
+    const times = plan.additions.map((a) => a.timeMs);
+    // Sponsor range with its buffer: 1965 s to 2135 s.
+    assert.ok(times.every((t) => t < 1965000 || t > 2135000));
+    assert.ok(times.every((t) => Math.abs(t - existing.ms) >= 300000));
+    const afterSlot = times.find((t) => t > existing.ms);
+    assert.ok(afterSlot <= existing.ms + 302100, 'first slot after the existing one: ' + afterSlot);
+    const beforeSponsor = times.filter((t) => t < 1965000).at(-1);
+    const afterSponsor = times.find((t) => t > 2135000);
+    assert.ok(afterSponsor <= Math.max(2135000, beforeSponsor + 300000) + 2100, 'first slot after the sponsor range: ' + afterSponsor);
+  });
+});
+
+describe('why a guide curve target stays empty', () => {
+  const skipAt = (plan, ms) => plan.skipped.find((s) => s.timeMs === ms);
+
+  it('names the existing slot that a found pause is too close to', () => {
+    const analysis = buildMockAnalysis(600000, [{ startMs: 69000, endMs: 71000, amp: 0.005 }]);
+    const plan = Planner.buildPlan(emptySnapshot(600, [{ ms: 110000, type: 'auto' }]), analysis, { strategy: 'quiet', curve: 'aggressive' });
+    assert.deepEqual(plan.additions, []);
+    assert.equal(skipAt(plan, 60000).reason, 'Too close to auto slot at 01:50 (40s away)');
+    assert.equal(skipAt(plan, 60000).category, 'auto_conflict');
+    assert.equal(skipAt(plan, 225000).reason, 'No quiet break within +/-15s of 03:45');
+  });
+
+  it('names the new slot that a found pause is too close to', () => {
+    const analysis = buildMockAnalysis(300000, [
+      { startMs: 73000, endMs: 75000, amp: 0.005 },
+      { startMs: 105000, endMs: 107000, amp: 0.005 },
+    ]);
+    const plan = Planner.buildPlan(emptySnapshot(300), analysis, { strategy: 'quiet', curve: 'every_min' });
+    assert.equal(plan.additions.length, 1);
+    assert.equal(skipAt(plan, 120000).reason, 'Too close to the new slot at 01:13 (32s away)');
+    assert.equal(skipAt(plan, 120000).category, 'spacing_conflict');
+  });
+});
+
+describe('Avoid existing with a start slot', () => {
+  const intervals = (slots, extra) => Planner.buildPlan(emptySnapshot(600, slots), null, Object.assign(
+    { strategy: 'interval', intervalSec: 60, startSec: 60, avoidExisting: true }, extra));
+
+  it('places the first interval after start and end slots that are already there', () => {
+    const ends = Planner.buildPlan(emptySnapshot(600), null, { strategy: 'endpoints' }).additions.map((a) => ({ ms: a.timeMs }));
+    assert.deepEqual(ends, [{ ms: 36 }, { ms: 599000 }]);
+    const later = intervals(ends).additions.map((a) => a.timeMs);
+    assert.deepEqual(later, [60000, 120000, 180000, 240000, 300000, 360000, 420000, 480000]);
+    const sameRun = intervals([], { addEndpoints: true }).additions.filter((a) => a.kind === 'interval').map((a) => a.timeMs);
+    assert.deepEqual(later, sameRun);
+
+    // Two seconds in is not the start slot, so the interval still counts from it.
+    const other = intervals([{ ms: 2000 }]);
+    assert.equal(other.additions[0].timeMs, 120000);
+    assert.equal(other.skipped[0].reason, 'Too close to manual slot at 00:02');
   });
 });

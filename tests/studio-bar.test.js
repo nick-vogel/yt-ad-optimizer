@@ -1,0 +1,394 @@
+'use strict';
+
+// Runs the real content script, bar, panel and timeline pins together on a fake Studio page: an
+// editor panel, a timeline, and answers for page-bridge.js. Clicking Studio's Insert button adds a
+// slot at the playhead.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { createDom, pressKey, runFiles } = require('./helpers/fake-dom.js');
+
+const DURATION_MS = 600000;
+
+async function openEditor({ settings, slots = [], prepare } = {}) {
+  const doc = createDom();
+  const page = new Map(); // page-level listeners, by event name
+  doc.addEventListener = (name, fn) => page.set(name, (page.get(name) || new Set()).add(fn));
+  doc.removeEventListener = (name, fn) => page.has(name) && page.get(name).delete(fn);
+
+  const editor = doc.createElement('ytve-video-editor');
+  const panel = doc.createElement('ytve-ad-breaks-editor-options-panel');
+  const insert = doc.createElement('button');
+  insert.setAttribute('test-id', 'insert-ad-slot');
+  panel.appendChild(insert);
+  editor.appendChild(panel);
+  editor.appendChild(doc.createElement('ytve-timeline'));
+  doc.body.appendChild(editor);
+  if (prepare) prepare({ doc, editor });
+
+  const renderData = slots.map((ms) => ({ placementTimeMs: ms, type: 'manual', manualMidrollQualityDisplayType: 'unknown' }));
+  let playheadMs = 0;
+  insert.addEventListener('click', () => {
+    renderData.push({ placementTimeMs: playheadMs, type: 'manual', manualMidrollQualityDisplayType: 'pending_review' });
+  });
+  let held = null;
+  const bridge = {
+    snapshot: () => ({ panelFound: true, durationMs: DURATION_MS, fps: 30, renderData }),
+    geometry: () => ({ waveform: { x: 159, y: 500, width: 825, height: 48 }, videoDurationMs: DURATION_MS, isZoomed: false }),
+    seek: ({ ms }) => { playheadMs = ms; return { playheadMs }; },
+  };
+  doc.dispatchEvent = (ev) => {
+    if (ev.type !== 'ytadopt-request-v2') return;
+    const { version, sessionId, requestId, operation, payload } = JSON.parse(ev.detail);
+    const answer = () => {
+      const data = bridge[operation](payload);
+      page.get('ytadopt-response-v2').forEach((fn) => fn({ detail: JSON.stringify({ version, sessionId, requestId, success: true, info: '', data }) }));
+    };
+    if (held && operation === held.operation) held.answers.push(answer); else answer();
+  };
+
+  const timers = new Map();
+  let timerId = 0;
+  let clock = 1e12; // moves only when a timer runs
+  const observers = [];
+  const logs = [];
+  const sent = [];
+  let onMessage = null;
+  let onStorageChanged = null;
+  const runtime = {
+    id: 'test-extension',
+    lastError: null,
+    getManifest: () => ({ version: '0.0.0' }),
+    sendMessage: (msg) => { sent.push(msg); if (msg.type === 'log') logs.push(msg.text); },
+    onMessage: { addListener: (fn) => { onMessage = fn; } },
+  };
+  const area = (data) => ({ get: (_k, cb) => cb(data), set: (_o, cb) => cb && cb(), remove: (_k, cb) => cb && cb() });
+  const sandbox = {
+    console: { log() {}, warn() {}, error() {} },
+    document: doc,
+    location: { href: 'https://studio.youtube.com/video/abc12345/monetization/ads' },
+    innerWidth: 1280,
+    innerHeight: 900,
+    Event,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: class { constructor(cb) { this.cb = cb; } observe(el) { if (el === doc.body) observers.push(this.cb); } disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    getComputedStyle: () => ({ backgroundColor: 'rgb(0, 0, 0)' }),
+    setTimeout: (fn, ms) => { timers.set(++timerId, () => { clock += ms || 0; fn(); }); return timerId; },
+    Date: { now: () => clock },
+    clearTimeout: (id) => timers.delete(id),
+    requestAnimationFrame: (fn) => { timers.set(++timerId, fn); return timerId; },
+    cancelAnimationFrame: (id) => timers.delete(id),
+    setInterval: () => 0,
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {},
+    chrome: {
+      runtime,
+      storage: {
+        local: area({}),
+        sync: area({ settingsV2: settings }),
+        onChanged: { addListener: (fn) => { onStorageChanged = fn; }, removeListener() {} },
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  runFiles(sandbox, [
+    'selectors.js', 'lib/slot-model.js', 'lib/audio-analysis.js', 'lib/planner.js', 'lib/executor.js', 'lib/overlay-math.js',
+    'lib/timeline-overlay.js', 'lib/studio-ui.js', 'lib/queue.js', 'lib/queue-ui.js', 'content.js',
+  ]);
+
+  const promises = () => new Promise((resolve) => { setImmediate(resolve); });
+  const runTimers = () => { const due = [...timers.values()]; timers.clear(); due.forEach((fn) => fn()); };
+  async function settle() {
+    for (let i = 0; i < 2000; i++) {
+      await promises();
+      if (!timers.size) return;
+      runTimers();
+    }
+    throw new Error('the page did not settle');
+  }
+  await settle();
+
+  const shadow = () => doc.getElementById('midroll-mgr-studio-host').shadowRoot;
+  const buttons = () => shadow().querySelectorAll('button');
+  return {
+    doc,
+    logs,
+    sent,
+    runtime,
+    renderData,
+    settle,
+    promises,
+    runTimers,
+    // Keeps the answers to one bridge request until release() is called.
+    hold: (operation) => {
+      const mine = { operation, answers: [] };
+      held = mine;
+      return () => { held = null; assert.ok(mine.answers.length, 'nothing asked for ' + operation); mine.answers.forEach((fn) => fn()); };
+    },
+    studioMutation: () => observers.forEach((cb) => cb([])),
+    storageChange: (next) => onStorageChanged({ settingsV2: { newValue: next } }, 'sync'),
+    send: (msg) => onMessage(msg, {}, () => {}),
+    count: (id) => doc.querySelectorAll('#' + id).length,
+    shadow,
+    pins: () => doc.getElementById('midroll-mgr-overlay-host').shadowRoot.querySelectorAll('.pin'),
+    add: () => shadow().querySelector('.btn-primary'),
+    button: (text) => buttons().find((b) => b.textContent.startsWith(text)),
+    tool: (name) => shadow().querySelector('button[data-tool=' + name + ']'),
+    rows: () => shadow().querySelectorAll('.row-left'),
+    checkboxes: () => shadow().querySelectorAll('.list-rows input'),
+    panelOpen: () => !shadow().querySelector('.dock').hidden,
+    // Not assert.equal on the elements: a failure would print the whole tree.
+    hasFocus: (el) => shadow().activeElement === el,
+    // A click moves focus to the control first, as in a browser.
+    click: (el) => { el.focus(); el.click(); },
+    press: (key) => pressKey(doc, shadow(), key),
+  };
+}
+
+const INTERVALS = { strategy: 'interval', intervalSec: 60, intervalStartSec: 60 };
+const plannedCounts = (page) => page.logs.map((l) => (l.match(/^Planned (\d+) additions/) || [])[1]).filter(Boolean).map(Number);
+
+describe('Add in the Studio bar', () => {
+  // Runs `change`, then clicks Add at once. Whatever runs must match the count that was on Add.
+  async function changeThenAdd(settings, change) {
+    const page = await openEditor({ settings });
+    assert.match(page.add().textContent, /^Add \d+ slots$/);
+    change(page);
+    page.add().click();
+    await page.settle();
+    assert.deepEqual(plannedCounts(page), [], 'a run started that the user had not seen');
+    assert.equal(page.renderData.length, 0);
+
+    const shown = Number(page.add().textContent.match(/\d+/)[0]);
+    page.add().click();
+    await page.settle();
+    assert.deepEqual(plannedCounts(page), [shown]);
+    assert.equal(page.renderData.length, shown);
+    return shown;
+  }
+
+  it('waits for the new count after a typed value', async () => {
+    const shown = await changeThenAdd(INTERVALS, (page) => {
+      const every = page.shadow().querySelector('.quick input');
+      every.focus();
+      every.value = '120';
+      every.dispatchEvent(new Event('change'));
+    });
+    assert.equal(shown, 5);
+  });
+
+  it('waits for the new count after an arrow button', async () => {
+    assert.equal(await changeThenAdd(Object.assign({}, INTERVALS, { intervalSec: 101 }), (page) => {
+      page.shadow().querySelector('.steps button').click();
+    }), 6);
+  });
+
+  it('waits for the new count after a checkbox', async () => {
+    assert.equal(await changeThenAdd(INTERVALS, (page) => {
+      page.click(page.tool('customize'));
+      const ends = page.shadow().querySelector('#customize-drawer input[type=checkbox]');
+      ends.checked = true;
+      ends.dispatchEvent(new Event('change'));
+    }), 11);
+  });
+
+  it('waits for the new count after the popup changes the settings', async () => {
+    assert.equal(await changeThenAdd(INTERVALS, (page) => {
+      page.storageChange(Object.assign({}, INTERVALS, { intervalSec: 300 }));
+    }), 2);
+  });
+
+  it('stays disabled when a plan for the old settings arrives late', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    page.studioMutation();
+    page.runTimers(); // the redraw is scheduled
+    page.runTimers(); // and now waits for Studio's slots
+    const every = page.shadow().querySelector('.quick input');
+    every.value = '120';
+    every.dispatchEvent(new Event('change'));
+    await page.promises();
+    await page.promises();
+    assert.equal(page.add().disabled, true, 'the button says ' + page.add().textContent);
+  });
+
+  it('starts nothing when the slots in Studio changed since the count was shown', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    assert.equal(page.add().textContent, 'Add 9 slots');
+    page.renderData.push({ placementTimeMs: 60000, type: 'manual', manualMidrollQualityDisplayType: 'unknown' });
+    page.add().click();
+    await page.settle();
+    assert.equal(page.renderData.length, 1);
+    assert.equal(page.add().textContent, 'Add 8 slots');
+  });
+});
+
+describe('a run with nothing to do', () => {
+  it('still tells the popup that it ended, after saying why', async () => {
+    const page = await openEditor({ settings: INTERVALS, slots: [36, 599000] });
+    page.sent.length = 0;
+    page.send({ type: 'apply', config: { strategy: 'endpoints' } });
+    await page.settle();
+    const texts = page.sent.map((m) => (m.type === 'log' ? m.text : m.type));
+    assert.ok(texts.includes('done'), 'no done message');
+    assert.ok(texts.indexOf('No new slots to add with current settings.') < texts.indexOf('done'));
+  });
+});
+
+describe('keyboard focus in the Studio bar', () => {
+  async function openInspect() {
+    const page = await openEditor({ settings: INTERVALS });
+    page.click(page.tool('inspect'));
+    assert.equal(page.panelOpen(), true);
+    return page;
+  }
+
+  function assertEscapeCloses(page) {
+    assert.equal(page.press('Escape'), false, 'Escape reached the page');
+    assert.equal(page.panelOpen(), false);
+    assert.ok(page.hasFocus(page.tool('inspect')), 'focus was lost');
+  }
+
+  it('stays on a chosen row', async () => {
+    const page = await openInspect();
+    page.click(page.rows()[2]);
+    assert.ok(page.hasFocus(page.rows()[2]), 'focus was lost');
+    assert.equal(page.rows()[2].getAttribute('aria-pressed'), 'true');
+    assertEscapeCloses(page);
+  });
+
+  it('stays on a filter tab', async () => {
+    const page = await openInspect();
+    page.click(page.button('Skipped'));
+    assert.ok(page.hasFocus(page.button('Skipped')), 'focus was lost');
+    assertEscapeCloses(page);
+  });
+
+  it('stays on Exclude from run', async () => {
+    const page = await openInspect();
+    page.click(page.button('Exclude from run'));
+    assert.ok(page.hasFocus(page.button('Include in run')), 'focus was lost');
+    assertEscapeCloses(page);
+  });
+
+  it('stays on a slot checkbox, and unticking still changes the list', async () => {
+    const page = await openInspect();
+    const box = page.checkboxes()[0];
+    box.focus();
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    assert.ok(page.checkboxes()[0] !== box, 'the list was not drawn again');
+    assert.ok(page.hasFocus(page.checkboxes()[0]), 'focus was lost');
+    assert.equal(page.checkboxes()[0].checked, false);
+    assert.ok(page.shadow().querySelector('.row').classList.contains('excluded'));
+    assert.equal(page.add().textContent, 'Add 8 slots');
+    assertEscapeCloses(page);
+  });
+
+  it('stays in the panel when the chosen row is gone after a redraw', async () => {
+    const page = await openInspect();
+    page.click(page.rows()[0]);
+    page.renderData.push({ placementTimeMs: 60000, type: 'manual', manualMidrollQualityDisplayType: 'unknown' });
+    page.studioMutation();
+    await page.settle();
+    assert.ok(page.hasFocus(page.rows()[0]), 'focus was lost');
+    assertEscapeCloses(page);
+  });
+
+  it('stays on a preset', async () => {
+    const page = await openEditor({ settings: { strategy: 'quiet', preset: 'aggressive' } });
+    page.click(page.button('Light'));
+    assert.ok(page.hasFocus(page.button('Light')), 'focus was lost');
+    assert.equal(page.button('Light').getAttribute('aria-pressed'), 'true');
+    await page.settle();
+    assert.ok(page.hasFocus(page.button('Light')), 'focus was lost');
+  });
+});
+
+describe('Inspect during a run started from the popup', () => {
+  it('does not keep the old list after a slot was unticked', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    page.click(page.tool('inspect'));
+    const box = page.checkboxes()[0];
+    box.focus();
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+
+    page.send({ type: 'apply', config: Object.assign({ startSec: 60, avoidExisting: false, addEndpoints: false }, { strategy: 'interval', intervalSec: 60 }) });
+    await page.settle();
+    assert.equal(page.renderData.length, 8);
+    assert.equal(page.add().textContent, 'No slots to add');
+    if (!page.panelOpen()) page.click(page.tool('inspect'));
+    assert.ok(page.button('Proposed (1)'), 'the panel shows an old list');
+  });
+});
+
+describe('after an extension update with the editor open', () => {
+  // What the old version leaves behind when its cleanup function cannot be reached.
+  function leaveOldElements({ doc, editor }) {
+    const old = (id, parent) => {
+      const el = doc.createElement('div');
+      el.id = id;
+      el.attachShadow().appendChild(doc.createElement('button'));
+      parent.appendChild(el);
+      return el;
+    };
+    old('midroll-mgr-studio-host', editor);
+    old('midroll-mgr-overlay-host', doc.body);
+    old('midroll-mgr-queue-host', doc.body);
+  }
+
+  it('has one bar and one set of pins, and both work', async () => {
+    const page = await openEditor({ settings: INTERVALS, prepare: leaveOldElements });
+    assert.equal(page.count('midroll-mgr-studio-host'), 1);
+    assert.equal(page.count('midroll-mgr-overlay-host'), 1);
+    assert.equal(page.count('midroll-mgr-queue-host'), 0);
+
+    assert.equal(page.pins().length, 9);
+    page.pins()[3].click();
+    assert.equal(page.panelOpen(), true);
+    assert.equal(page.rows()[3].getAttribute('aria-pressed'), 'true');
+    page.add().click();
+    await page.settle();
+    assert.equal(page.renderData.length, 9);
+  });
+
+  // The old script still runs in Chrome. It cleans up at the next change on the page.
+  for (const [name, settings, waiting] of [
+    ['a redraw is scheduled', INTERVALS, (page) => { page.studioMutation(); page.runTimers(); }],
+    ['its last slot is being added', { strategy: 'interval', intervalSec: 400, intervalStartSec: 400 }, async (page) => {
+      page.add().click();
+      await page.promises();
+    }],
+  ]) {
+    it('the old script does not put its bar or pins back when ' + name, async () => {
+      const page = await openEditor({ settings });
+      await waiting(page);
+      page.runtime.id = undefined;
+      page.studioMutation();
+      assert.equal(page.count('midroll-mgr-studio-host'), 0);
+      await page.settle();
+      assert.equal(page.count('midroll-mgr-studio-host'), 0);
+      assert.equal(page.count('midroll-mgr-overlay-host'), 0);
+    });
+  }
+
+  // The page bridge outlives the old script and still answers it, after the new script cleaned up.
+  for (const operation of ['snapshot', 'geometry']) {
+    it('the old script draws nothing when a late ' + operation + ' answer reaches it', async () => {
+      const page = await openEditor({ settings: INTERVALS });
+      const release = page.hold(operation);
+      page.studioMutation();
+      for (let i = 0; i < 2; i++) { page.runTimers(); await page.promises(); } // a third would time the request out
+
+      page.runtime.id = undefined;
+      ['midroll-mgr-studio-host', 'midroll-mgr-overlay-host'].forEach((id) => page.doc.getElementById(id).remove());
+      release();
+      for (let i = 0; i < 3; i++) { await page.promises(); page.runTimers(); }
+      assert.equal(page.count('midroll-mgr-studio-host'), 0);
+      assert.equal(page.count('midroll-mgr-overlay-host'), 0);
+    });
+  }
+});
