@@ -314,3 +314,54 @@ describe('Inspect during a run started from the popup', () => {
     assert.ok(page.button('Proposed (1)'), 'the panel shows an old list');
   });
 });
+
+describe('after an extension update with the editor open', () => {
+  // What the old version leaves behind when its cleanup function cannot be reached.
+  function leaveOldElements({ doc, editor }) {
+    const old = (id, parent) => {
+      const el = doc.createElement('div');
+      el.id = id;
+      el.attachShadow().appendChild(doc.createElement('button'));
+      parent.appendChild(el);
+      return el;
+    };
+    old('midroll-mgr-studio-host', editor);
+    old('midroll-mgr-overlay-host', doc.body);
+    old('midroll-mgr-queue-host', doc.body);
+  }
+
+  it('has one bar and one set of pins, and both work', async () => {
+    const page = await openEditor({ settings: INTERVALS, prepare: leaveOldElements });
+    assert.equal(page.count('midroll-mgr-studio-host'), 1);
+    assert.equal(page.count('midroll-mgr-overlay-host'), 1);
+    assert.equal(page.count('midroll-mgr-queue-host'), 0);
+
+    assert.equal(page.pins().length, 9);
+    page.pins()[3].click();
+    assert.equal(page.panelOpen(), true);
+    assert.equal(page.rows()[3].getAttribute('aria-pressed'), 'true');
+    page.add().click();
+    await page.settle();
+    assert.equal(page.renderData.length, 9);
+  });
+
+  // The old script still runs in Chrome. It cleans up at the next change on the page.
+  for (const [name, settings, waiting] of [
+    ['a redraw is scheduled', INTERVALS, (page) => { page.studioMutation(); page.runTimers(); }],
+    ['its last slot is being added', { strategy: 'interval', intervalSec: 400, intervalStartSec: 400 }, async (page) => {
+      page.add().click();
+      await page.promises();
+    }],
+  ]) {
+    it('the old script does not put its bar or pins back when ' + name, async () => {
+      const page = await openEditor({ settings });
+      await waiting(page);
+      page.runtime.id = undefined;
+      page.studioMutation();
+      assert.equal(page.count('midroll-mgr-studio-host'), 0);
+      await page.settle();
+      assert.equal(page.count('midroll-mgr-studio-host'), 0);
+      assert.equal(page.count('midroll-mgr-overlay-host'), 0);
+    });
+  }
+});

@@ -42,6 +42,10 @@
   if (window.__midRollCleanup) {
     try { window.__midRollCleanup(); } catch (_) {}
   }
+  // After an extension update this script cannot see the old one's cleanup function, and in Firefox
+  // the old one no longer runs. What it left on the page is dead, so take it off.
+  document.querySelectorAll('#midroll-mgr-studio-host, #midroll-mgr-overlay-host, #midroll-mgr-queue-host')
+    .forEach(function (el) { el.remove(); });
 
   function safeSendMessage(msg) {
     if (!selfRuntimeValid()) return;
@@ -779,6 +783,8 @@
   }
 
   async function refreshEmbeddedSurface() {
+    // After an update this can be the old script, which must not put its bar back.
+    if (!ensureRuntimeAlive()) return;
     var panel = findActivePanel();
     if (!panel) {
       if (studioUI) studioUI.unmount();
