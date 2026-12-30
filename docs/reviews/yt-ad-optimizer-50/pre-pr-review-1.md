@@ -293,3 +293,21 @@ tests added: 19 (12 in `tests/studio-bar.test.js`, 7 in `tests/studio-ui.test.js
 
 ## Verdict
 **Not ready** — fix **Finding 1 (MEDIUM)** before opening the PR. Finding 2 (LOW) and the `tests/studio-ui.test.js` `describe` grouping nit can be fixed in the same pass or tracked as follow-ups.
+
+## Remediation — 2026-12-30
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `a3400f5` yt-ad-optimizer#50 pre-PR review 1 finding 1: a number box in use made every page change rebuild the other controls | red→green: `node --test docs/reviews/yt-ad-optimizer-50/repro/break-1-typing-latched-needs-draw.test.js` (0/3 → 3/3); `node --test tests/*.test.js` 170/170 | 0 | fixed |
+| 2 (LOW) | not worked | not run | n/a | deferred: below MEDIUM, outside this pass |
+
+One `pr-review-finder` agent verified finding 1. No rework was needed. All checks ran on the fake DOM, not in Chrome.
+
+### Known regressions, deferred
+None introduced by `a3400f5`.
+
+### Open, already on `eb85a60`
+- MEDIUM (verifier's rating): a value typed in a box and committed by leaving it still rebuilds every region once. The browser fires `change` as the user presses the next control, and the capture `change` listener in `mount()` sets the shared `needsDraw`. The refresh that `content.js` schedules after a setting change then replaces `Add` under a held click. Confirmed on `a3400f5`: type `500` in Pacing, move focus to Add, let the page settle, and Add is a new element. Not fixed, because finding 1's brief puts that listener under Do not touch. The verifier suggests marking only the region that holds the edited box as stale, and setting `needsDraw` in `notifySettingsChanged()`.
+- LOW: no test fails when `fitBar()` is removed from `drawStaleRegions()`, or when any of these is removed from `draw()`: the `customizeStale = true` in its busy branch, or either `customizeStale = false` reset.
+
+### Approach decisions, as built
+- The two redraws of a skipped region live in `drawStaleRegions()`, called from `updateState()` when `needsDraw` is false, rather than inline as in the recommended diff. The behaviour is the same.
