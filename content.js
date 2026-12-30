@@ -753,6 +753,7 @@
       return;
     }
     var geoRes = await callBridge('geometry', {}, 1500);
+    if (!ensureRuntimeAlive()) return;
     if (!geoRes || !geoRes.success || !geoRes.data) {
       timelineOverlay.hide('no_geometry');
       return;

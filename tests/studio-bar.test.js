@@ -31,6 +31,7 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
   insert.addEventListener('click', () => {
     renderData.push({ placementTimeMs: playheadMs, type: 'manual', manualMidrollQualityDisplayType: 'pending_review' });
   });
+  let held = null;
   const bridge = {
     snapshot: () => ({ panelFound: true, durationMs: DURATION_MS, fps: 30, renderData }),
     geometry: () => ({ waveform: { x: 159, y: 500, width: 825, height: 48 }, videoDurationMs: DURATION_MS, isZoomed: false }),
@@ -39,8 +40,11 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
   doc.dispatchEvent = (ev) => {
     if (ev.type !== 'ytadopt-request-v2') return;
     const { version, sessionId, requestId, operation, payload } = JSON.parse(ev.detail);
-    const data = bridge[operation](payload);
-    page.get('ytadopt-response-v2').forEach((fn) => fn({ detail: JSON.stringify({ version, sessionId, requestId, success: true, info: '', data }) }));
+    const answer = () => {
+      const data = bridge[operation](payload);
+      page.get('ytadopt-response-v2').forEach((fn) => fn({ detail: JSON.stringify({ version, sessionId, requestId, success: true, info: '', data }) }));
+    };
+    if (held && operation === held.operation) held.answers.push(answer); else answer();
   };
 
   const timers = new Map();
@@ -118,6 +122,12 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
     settle,
     promises,
     runTimers,
+    // Keeps the answers to one bridge request until release() is called.
+    hold: (operation) => {
+      const mine = { operation, answers: [] };
+      held = mine;
+      return () => { held = null; assert.ok(mine.answers.length, 'nothing asked for ' + operation); mine.answers.forEach((fn) => fn()); };
+    },
     studioMutation: () => observers.forEach((cb) => cb([])),
     storageChange: (next) => onStorageChanged({ settingsV2: { newValue: next } }, 'sync'),
     send: (msg) => onMessage(msg, {}, () => {}),
@@ -360,6 +370,23 @@ describe('after an extension update with the editor open', () => {
       page.studioMutation();
       assert.equal(page.count('midroll-mgr-studio-host'), 0);
       await page.settle();
+      assert.equal(page.count('midroll-mgr-studio-host'), 0);
+      assert.equal(page.count('midroll-mgr-overlay-host'), 0);
+    });
+  }
+
+  // The page bridge outlives the old script and still answers it, after the new script cleaned up.
+  for (const operation of ['snapshot', 'geometry']) {
+    it('the old script draws nothing when a late ' + operation + ' answer reaches it', async () => {
+      const page = await openEditor({ settings: INTERVALS });
+      const release = page.hold(operation);
+      page.studioMutation();
+      for (let i = 0; i < 2; i++) { page.runTimers(); await page.promises(); } // a third would time the request out
+
+      page.runtime.id = undefined;
+      ['midroll-mgr-studio-host', 'midroll-mgr-overlay-host'].forEach((id) => page.doc.getElementById(id).remove());
+      release();
+      for (let i = 0; i < 3; i++) { await page.promises(); page.runTimers(); }
       assert.equal(page.count('midroll-mgr-studio-host'), 0);
       assert.equal(page.count('midroll-mgr-overlay-host'), 0);
     });
