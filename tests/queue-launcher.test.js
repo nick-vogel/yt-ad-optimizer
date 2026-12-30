@@ -178,15 +178,28 @@ function openEditor(doc, bridge) {
 }
 
 // Loads the real content script on a Studio page. Every write to any browser storage is recorded.
-function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLocalGets = false, firefoxRealm = false, bridge = null } = {}) {
+function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLocalGets = false, firefoxRealm = false, bridge = null, settings = null } = {}) {
   const doc = createDocument();
   if (bridge) openEditor(doc, bridge);
   const writes = [];
   const local = storedQueue ? { [QUEUE_KEY]: storedQueue } : {};
   const pendingGets = [];
-  const timers = [];
+  const timers = new Map();
+  let timerId = 0;
   const observers = [];
   let onMessage = null;
+  let onStorageChanged = null;
+  const sync = settings ? { settingsV2: settings } : {};
+  const bar = { callbacks: null, plans: [], settings: null };
+
+  // Chromium hands back stored objects with their keys in alphabetical order.
+  function saveSync(items) {
+    for (const key of Object.keys(items)) {
+      const value = JSON.parse(JSON.stringify(items[key]));
+      sync[key] = Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
+      onStorageChanged({ [key]: { newValue: sync[key] } }, 'sync');
+    }
+  }
 
   function webStorage(name) {
     return {
@@ -200,8 +213,8 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
     atob,
-    setTimeout: (fn) => { timers.push(fn); return timers.length; },
-    clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1] = null; },
+    setTimeout: (fn) => { timers.set(++timerId, fn); return timerId; },
+    clearTimeout: (id) => timers.delete(id),
     setInterval: () => 0,
     clearInterval() {},
     MutationObserver: class {
@@ -220,8 +233,14 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
     SEL: { panel: 'ytve-ad-breaks-editor-options-panel', row: 'ytve-ad-break-row' },
     MidRollStudioUI: {
       detectStudioDarkTheme: () => true,
-      createStudioUI: () => ({
-        mount() {}, unmount() {}, updateState() {}, resetSession() {}, focus: () => false,
+      createStudioUI: (callbacks) => ({
+        mount() { bar.callbacks = callbacks; },
+        unmount() {},
+        updateState(patch) {
+          if (patch.settings) bar.settings = patch.settings;
+          if (patch.plan) bar.plans.push(patch.plan);
+        },
+        resetSession() {}, focus: () => false,
         isDarkTheme: () => true, getExcludedKeys: () => new Set(), getSelectedKey: () => null,
       }),
     },
@@ -246,11 +265,11 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
           remove: (key, cb) => { writes.push('chrome.storage.local.remove ' + key); delete local[key]; if (cb) cb(); },
         },
         sync: {
-          get: (_key, cb) => cb({}),
-          set: (obj, cb) => { writes.push('chrome.storage.sync.set ' + Object.keys(obj)); if (cb) cb(); },
+          get: (_key, cb) => cb(sync),
+          set: (obj, cb) => { writes.push('chrome.storage.sync.set ' + Object.keys(obj)); sandbox.setTimeout(() => saveSync(obj)); if (cb) cb(); },
           remove: (key, cb) => { writes.push('chrome.storage.sync.remove ' + key); if (cb) cb(); },
         },
-        onChanged: { addListener() {}, removeListener() {} },
+        onChanged: { addListener: (fn) => { onStorageChanged = fn; }, removeListener() {} },
       },
     },
   };
@@ -280,13 +299,15 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
   };
   runFiles(sandbox, ['content.js']);
 
+  function runTimers() {
+    const due = [...timers.values()];
+    timers.clear();
+    due.forEach((fn) => fn());
+  }
+
   // Run queued timers (the status broadcast debounce) until none are left.
   function settle() {
-    for (let guard = 0; guard < 20; guard++) {
-      const due = timers.splice(0).filter(Boolean);
-      if (!due.length) return;
-      due.forEach((fn) => fn());
-    }
+    for (let guard = 0; guard < 20 && timers.size; guard++) runTimers();
   }
   settle();
 
@@ -307,6 +328,15 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
       onMessage(msg, {}, (res) => resolve(JSON.parse(JSON.stringify(res))));
     }),
     analyses,
+    bar,
+    saveSync,
+    // Lets each plan finish before the next timers run, as in a page that answers quickly.
+    settlePlans: async () => {
+      for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => { setImmediate(resolve); });
+        runTimers();
+      }
+    },
     studioMutation: () => { observers.forEach((cb) => cb([])); settle(); },
   };
 }
@@ -369,6 +399,56 @@ describe('Waveform analysis in the mid-roll editor', () => {
     bridge.envelope = waveform('b', 400);
     const after = await preview(page, 600);
     assert.ok(after.additionsCount < before.additionsCount, 'the second waveform has fewer pauses');
+  });
+});
+
+describe('Saved settings reported back to the Studio bar', () => {
+  // This stands in for lib/studio-ui.js and records what content.js hands it. A real browser's
+  // storage timing is not covered here.
+  const INTERVALS = { strategy: 'interval', intervalSec: 60, intervalStartSec: 60 };
+
+  async function openBar(settings) {
+    const bridge = { snapshot: { panelFound: true, durationMs: 600000, fps: 30, renderData: [] } };
+    const page = loadContentScript({ bridge, settings });
+    await page.settlePlans();
+    page.bar.plans.length = 0;
+    return page;
+  }
+
+  const plannedCounts = (page) => page.bar.plans.map((plan) => plan.additions.length);
+
+  it('one settings change in the bar builds one plan', async () => {
+    const page = await openBar(INTERVALS);
+    page.bar.callbacks.onSettingsChange({ intervalSec: 120 });
+    await page.settlePlans();
+    assert.deepEqual(page.writes, ['chrome.storage.sync.set settingsV2']);
+    assert.deepEqual(plannedCounts(page), [5]);
+  });
+
+  it('a change saved elsewhere, even right after one in the bar, builds a plan for the new settings', async () => {
+    const page = await openBar(INTERVALS);
+    page.bar.callbacks.onSettingsChange({ intervalSec: 120 });
+    await page.settlePlans();
+    page.saveSync({ settingsV2: Object.assign({}, INTERVALS, { intervalSec: 300 }) });
+    await page.settlePlans();
+    assert.equal(page.bar.settings.intervalSec, 300);
+    assert.deepEqual(plannedCounts(page), [5, 2]);
+  });
+
+  it('settings from a newer version count as equal when the browser reorders their keys', async () => {
+    const page = await openBar(Object.assign({ newerB: 1, newerA: 2 }, INTERVALS));
+    page.bar.callbacks.onSettingsChange({ intervalSec: 120 });
+    await page.settlePlans();
+    assert.deepEqual(plannedCounts(page), [5]);
+  });
+
+  it('a save that leaves out a setting at its default counts as equal', async () => {
+    const page = await openBar(INTERVALS);
+    page.bar.callbacks.onSettingsChange({ intervalSec: 120 });
+    await page.settlePlans();
+    page.saveSync({ settingsV2: Object.assign({}, INTERVALS, { intervalSec: 120 }) });
+    await page.settlePlans();
+    assert.deepEqual(plannedCounts(page), [5]);
   });
 });
 
