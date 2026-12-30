@@ -13,7 +13,7 @@ const OWN_TAB = { tab: { id: 7 } };
 const OTHER_TAB = { tab: { id: 8 } };
 const PLAN = { ok: true, strategy: 'interval', additionsCount: 19, removalsCount: 0, existingCount: 0, skippedCount: 0, skippedDetail: '' };
 
-function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false }, logs = [], holdPreviews = false, answersPing = () => true } = {}) {
+function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false }, logs = [], holdPreviews = false, answersPing = () => true, tabStatus } = {}) {
   const doc = createDom();
   const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
   parseInto(doc.body, html.slice(html.indexOf('<body'), html.indexOf('<script')));
@@ -34,7 +34,7 @@ function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false
     chrome: {
       runtime: { lastError: null, onMessage: { addListener: (fn) => { onMessage = fn; } } },
       tabs: {
-        query: (_q, cb) => cb([{ id: 7, url: 'https://studio.youtube.com/video/abc12345/edit' }]),
+        query: (_q, cb) => cb([{ id: 7, url: 'https://studio.youtube.com/video/abc12345/edit', status: tabStatus }]),
         create() {},
         sendMessage: (_tabId, msg, cb) => {
           if (msg.type === 'ping') {
@@ -96,6 +96,26 @@ function finishRun(popup, sender) {
 const afterPromises = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('popup on a Studio tab that was open before the extension', () => {
+  it('loads the scripts after one failed check when the tab has finished loading, then checks up to three times', async () => {
+    const popup = openPopup({ tabStatus: 'complete', answersPing: () => false });
+    assert.equal(popup.pings.length, 1);
+    assert.deepEqual(popup.loads.map((l) => l.world), ['ISOLATED', 'MAIN']);
+
+    popup.loads.forEach((l) => l.finish([]));
+    await afterPromises();
+    popup.settle();
+    assert.equal(popup.pings.length, 4);
+    assert.equal(popup.loads.length, 2);
+  });
+
+  it('checks three times before it loads the scripts when the tab is not known to have finished loading', () => {
+    for (const tabStatus of ['loading', 'unloaded', undefined]) {
+      const popup = openPopup({ tabStatus, answersPing: () => false });
+      assert.equal(popup.pings.length, 3, `status ${tabStatus}`);
+      assert.equal(popup.loads.length, 2, `status ${tabStatus}`);
+    }
+  });
+
   it('checks for the scripts as soon as both have loaded', async () => {
     let loaded = false;
     const popup = openPopup({ answersPing: () => loaded });
