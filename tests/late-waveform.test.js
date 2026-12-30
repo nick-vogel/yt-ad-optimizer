@@ -258,6 +258,7 @@ describe('Quiet Breaks while the waveform is late', () => {
   it('leaves the plan to a refresh that is already waiting for the waveform', async () => {
     const page = await openEditor({ durationMs: VIDEO.durationMs });
     await page.wait(6000);
+    assert.ok(page.count('capabilities') > 0, 'nothing asked for the waveform');
     const before = page.count('envelope');
     page.studioMutation();
     await page.wait(1950); // the refresh has asked, and the timer is due before its next look
@@ -275,6 +276,7 @@ describe('Quiet Breaks while the waveform is late', () => {
 
     const page = await openEditor({ durationMs: VIDEO.durationMs });
     await page.wait(9900); // the next look at the page is 100 ms away
+    assert.ok(page.count('capabilities') > 0, 'nothing asked for the waveform');
     page.location.href = 'https://studio.youtube.com/video/xyz98765/monetization/ads';
     page.deliver(VIDEO);
     await page.wait(200);
@@ -299,6 +301,7 @@ describe('Quiet Breaks while the waveform is late', () => {
   it('waits for a run to end before it makes the plan', async () => {
     const page = await openEditor({ durationMs: VIDEO.durationMs });
     await page.wait(6000);
+    assert.ok(page.count('capabilities') > 0, 'nothing asked for the waveform');
     page.send({ type: 'apply', config: { strategy: 'interval', intervalSec: 300, startSec: 300, pacingMs: 50 } });
     await page.wait(20);
     page.send({ type: 'pause' });
