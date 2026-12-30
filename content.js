@@ -289,6 +289,7 @@
   var launcherGate = Queue ? Queue.createLauncherGate() : null;
   var collectStopRequested = false;
   var lastQueueStatusNote = '';
+  var landedVideoId = null; // the video page this tab is on, once the queue was matched to it
 
   function findNextPageButton() {
     var btn = document.querySelector('ytcp-icon-button#navigate-after, #navigate-after, [aria-label*="Next page" i]');
@@ -450,6 +451,7 @@
     if (!queueUI || !Queue) return;
     if (collectingPages) return;
     if (isOnContentListPage()) {
+      landedVideoId = null;
       if (!launcherGate.isOpen()) {
         queueUI.hide();
         return;
@@ -475,11 +477,15 @@
     }
 
     loadQueueForPage(function (q, stored) {
+      var pageVideoId = Queue.extractVideoIdFromHref(location.href);
+      var justLanded = pageVideoId !== landedVideoId;
+      landedVideoId = pageVideoId;
       if (!q || !q.active) {
         queueUI.hide();
         return;
       }
-      if (q !== stored) saveGuidedQueue(q);
+      // Only on landing: on every redraw, two tabs would keep overwriting each other's queue.
+      if (justLanded && q !== stored) saveGuidedQueue(q);
 
       var panel = findActivePanel();
       var ineligibleReason = null;

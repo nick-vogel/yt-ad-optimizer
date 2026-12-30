@@ -237,7 +237,9 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
       storage: {
         local: {
           get: (_key, cb) => {
-            const answer = () => cb(JSON.parse(JSON.stringify(local)));
+            // A browser reads the storage when it is asked, not when the answer arrives.
+            const items = JSON.parse(JSON.stringify(local));
+            const answer = () => cb(items);
             if (deferLocalGets) pendingGets.push(answer); else answer();
           },
           set: (obj, cb) => { writes.push('chrome.storage.local.set ' + Object.keys(obj)); Object.assign(local, obj); if (cb) cb(); },
@@ -464,6 +466,38 @@ describe('Guided Queue on a video page', () => {
     page.studioMutation();
     assert.deepEqual(page.writes, ['chrome.storage.local.set ' + QUEUE_KEY]);
     assert.deepEqual(statuses(page), ['First=pending', 'Second=pending', 'Third=current']);
+  });
+
+  it('leaves the queue alone on redraws while another tab has its own video open', () => {
+    const page = loadContentScript({ url: videoUrl('vid00001'), storedQueue: threeVideos(0) });
+    const otherTab = threeVideos(1);
+    page.local[QUEUE_KEY] = otherTab;
+    page.studioMutation();
+    page.studioMutation();
+    assert.deepEqual(page.writes, []);
+    assert.deepEqual(page.local[QUEUE_KEY], otherTab);
+    assert.match(page.pill().shadowRoot.querySelector('.q-title').textContent, /First$/);
+  });
+
+  it('saves the video again when the user comes back to it from the Content list', () => {
+    const page = loadContentScript({ url: videoUrl('vid00001'), storedQueue: threeVideos(0) });
+    page.location.href = CONTENT_LIST_URL;
+    page.studioMutation();
+    page.local[QUEUE_KEY] = threeVideos(1);
+    page.location.href = videoUrl('vid00001');
+    page.studioMutation();
+    assert.deepEqual(statuses(page), ['First=current', 'Second=pending', 'Third=pending']);
+  });
+
+  it('does not bring back a queue that another tab ended during a redraw', () => {
+    const page = loadContentScript({ url: videoUrl('vid00001'), storedQueue: threeVideos(0), deferLocalGets: true });
+    page.pendingGets.shift()();
+    page.local[QUEUE_KEY] = threeVideos(1);
+    page.studioMutation();
+    const readBeforeTheEnd = page.pendingGets.shift();
+    delete page.local[QUEUE_KEY];
+    readBeforeTheEnd();
+    assert.equal(page.local[QUEUE_KEY], undefined);
   });
 });
 
