@@ -52,6 +52,7 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
   let clock = 1e12; // moves only when a timer runs
   let background = 'rgb(0, 0, 0)';
   const observers = [];
+  const resizeCallbacks = [];
   const logs = [];
   const sent = [];
   let onMessage = null;
@@ -73,7 +74,7 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
     Event,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     MutationObserver: class { constructor(cb) { this.cb = cb; } observe(el) { if (el === doc.body) observers.push(this.cb); } disconnect() {} },
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { constructor(cb) { resizeCallbacks.push(cb); } observe() {} disconnect() {} },
     getComputedStyle: () => ({ backgroundColor: background }),
     setTimeout: (fn, ms) => { timers.set(++timerId, () => { clock += ms || 0; fn(); }); return timerId; },
     Date: { now: () => clock },
@@ -130,6 +131,7 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
       return () => { held = null; assert.ok(mine.answers.length, 'nothing asked for ' + operation); mine.answers.forEach((fn) => fn()); };
     },
     studioMutation: () => observers.forEach((cb) => cb([])),
+    reportResize: () => resizeCallbacks.forEach((cb) => cb([])),
     storageChange: (next) => onStorageChanged({ settingsV2: { newValue: next } }, 'sync'),
     send: (msg) => onMessage(msg, {}, () => {}),
     useLightTheme: () => { doc.documentElement.removeAttribute('dark'); background = 'rgb(255, 255, 255)'; },
@@ -231,6 +233,7 @@ describe('a page change while the bar is open', () => {
   const pageChange = async (page) => { page.studioMutation(); await page.settle(); };
   const every = (page) => page.shadow().querySelector('.quick input');
   const host = (page) => page.doc.getElementById('midroll-mgr-studio-host');
+  const studioPanel = (page) => page.doc.querySelector('ytve-ad-breaks-editor-options-panel');
   const resize = (el, rect) => { const now = el.getBoundingClientRect(); el.getBoundingClientRect = () => Object.assign({}, now, rect); };
 
   // A change event passes the elements around the box first, as in a browser.
@@ -382,7 +385,7 @@ describe('a page change while the bar is open', () => {
     const page = await openInspect();
     const style = {};
     page.shadow().querySelector('.mrm-root').style.setProperty = (name, value) => { style[name] = value; };
-    resize(page.doc.querySelector('ytve-ad-breaks-editor-options-panel'), { top: 100 });
+    resize(studioPanel(page), { top: 100 });
     resize(host(page), { top: 560 });
     await pageChange(page);
     assert.equal(style['--panel-height'], '461px');
@@ -409,9 +412,58 @@ describe('a page change while the bar is open', () => {
   it('draws the waveform again for a panel that got wider', async () => {
     const page = await openInspect();
     const canvas = page.shadow().querySelector('canvas');
-    resize(page.doc.querySelector('ytve-ad-breaks-editor-options-panel'), { width: 400 });
+    resize(studioPanel(page), { width: 400 });
     await pageChange(page);
     assert.ok(page.shadow().querySelector('canvas') !== canvas, 'the waveform was drawn for the old width');
+  });
+
+  it('with nothing new keeps the same Add button after the panel got wider with no tool open', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    resize(studioPanel(page), { width: 400 });
+    page.reportResize();
+    const add = page.add();
+    await pageChange(page);
+    assert.ok(page.add() === add, 'the button was replaced');
+  });
+
+  it('draws the waveform again as soon as the panel gets wider', async () => {
+    const page = await openInspect();
+    const canvas = page.shadow().querySelector('canvas');
+    resize(studioPanel(page), { width: 400 });
+    page.reportResize();
+    assert.ok(page.shadow().querySelector('canvas') !== canvas, 'the waveform was drawn for the old width');
+  });
+
+  it('with nothing new keeps the same buttons and rows after Inspect opened on a panel that got wider', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    resize(studioPanel(page), { width: 400 });
+    page.click(page.tool('inspect'));
+    await page.settle();
+    const add = page.add();
+    const row = page.rows()[0];
+    await pageChange(page);
+    assert.ok(page.add() === add, 'the button was replaced');
+    assert.ok(page.rows()[0] === row, 'the rows were replaced');
+  });
+
+  it('shows the quick controls once when a setting changes after the bar got narrow', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    page.click(page.tool('customize'));
+    resize(host(page), { width: 700 });
+    page.storageChange(Object.assign({}, INTERVALS, { pacingMs: 100 }));
+    assert.equal(page.shadow().querySelectorAll('#main-bar .quick').length, 0);
+    assert.equal(page.shadow().querySelectorAll('#customize-drawer .quick').length, 1);
+  });
+
+  it('measures the bar again when a setting changes with no tool open', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    const style = {};
+    page.shadow().querySelector('.mrm-root').style.setProperty = (name, value) => { style[name] = value; };
+    resize(host(page), { width: 700, top: 560 });
+    resize(studioPanel(page), { top: 100 });
+    page.storageChange(Object.assign({}, INTERVALS, { pacingMs: 100 }));
+    assert.ok(!every(page), 'the quick controls stayed in the bar');
+    assert.equal(style['--panel-height'], '461px');
   });
 
   it('draws the waveform in the colors of the new theme', async () => {
