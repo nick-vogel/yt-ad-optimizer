@@ -508,6 +508,7 @@ describe('why a guide curve target stays empty', () => {
     assert.deepEqual(plan.additions, []);
     assert.equal(skipAt(plan, 60000).reason, 'Too close to auto slot at 01:50 (40s away)');
     assert.equal(skipAt(plan, 60000).category, 'auto_conflict');
+    assert.equal(skipAt(plan, 225000).reason, 'No quiet break within +/-15s of 03:45');
   });
 
   it('names the new slot that a found pause is too close to', () => {
@@ -520,10 +521,23 @@ describe('why a guide curve target stays empty', () => {
     assert.equal(skipAt(plan, 120000).reason, 'Too close to the new slot at 01:13 (32s away)');
     assert.equal(skipAt(plan, 120000).category, 'spacing_conflict');
   });
+});
 
-  it('still says so when there is no quiet break', () => {
-    const analysis = buildMockAnalysis(300000, [{ startMs: 200000, endMs: 202000, amp: 0.005 }]);
-    const plan = Planner.buildPlan(emptySnapshot(300), analysis, { strategy: 'quiet', curve: 'aggressive' });
-    assert.equal(skipAt(plan, 60000).reason, 'No quiet break within +/-15s of 01:00');
+describe('Avoid existing with a start slot', () => {
+  const intervals = (slots, extra) => Planner.buildPlan(emptySnapshot(600, slots), null, Object.assign(
+    { strategy: 'interval', intervalSec: 60, startSec: 60, avoidExisting: true }, extra));
+
+  it('places the first interval after start and end slots that are already there', () => {
+    const ends = Planner.buildPlan(emptySnapshot(600), null, { strategy: 'endpoints' }).additions.map((a) => ({ ms: a.timeMs }));
+    assert.deepEqual(ends, [{ ms: 36 }, { ms: 599000 }]);
+    const later = intervals(ends).additions.map((a) => a.timeMs);
+    assert.deepEqual(later, [60000, 120000, 180000, 240000, 300000, 360000, 420000, 480000]);
+    const sameRun = intervals([], { addEndpoints: true }).additions.filter((a) => a.kind === 'interval').map((a) => a.timeMs);
+    assert.deepEqual(later, sameRun);
+
+    // Two seconds in is not the start slot, so the interval still counts from it.
+    const other = intervals([{ ms: 2000 }]);
+    assert.equal(other.additions[0].timeMs, 120000);
+    assert.equal(other.skipped[0].reason, 'Too close to manual slot at 00:02');
   });
 });
