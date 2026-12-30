@@ -267,7 +267,8 @@ describe('audio-analysis', () => {
       'long silence between speech': envelopeOf(5000, (i) => (i > 1000 && i < 4000 ? 0 : speech(i))),
       'constant sound that drops once': envelopeOf(3000, (i) => (i < 1500 ? 0.3 : 0.001)),
       'steady rise and fall': envelopeOf(4000, (i) => 10 ** (-5 * Math.abs(1 - i / 2000))),
-      'infinite samples': envelopeOf(3000, (i) => (i % 97 === 0 ? Infinity : speech(i))),
+      'infinite samples': envelopeOf(3000, (i) => (i % 500 < 2 ? Infinity : i % 500 === 250 || i % 500 === 251 ? -Infinity : speech(i))),
+      'dense infinite samples': envelopeOf(3000, (i) => (i % 97 === 0 ? Infinity : speech(i))),
     };
     for (const [name, envelope] of Object.entries(analyzed)) {
       const analysis = Audio.analyzeEnvelope(envelope);
