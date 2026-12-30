@@ -721,12 +721,18 @@
     },
   }) : null;
 
+  var lastSettingsChangeAt = -Infinity;
+
   var studioUI = StudioUI ? StudioUI.createStudioUI({
     onSettingsChange: function (nextSettings) {
       currentSettings = Object.assign({}, currentSettings, nextSettings);
       embeddedRefreshSeq++; // a plan still being built is for the old settings
       persistSettingsSoon();
-      scheduleEmbeddedRefresh(120);
+      // A held arrow key or quick clicks wait, so they do not build a plan each. Not Date.now(), which can be
+      // set back, and not a wait of 0, which scheduleEmbeddedRefresh() turns into its 250 ms default.
+      var now = performance.now();
+      scheduleEmbeddedRefresh(now - lastSettingsChangeAt < 120 ? 120 : 1);
+      lastSettingsChangeAt = now;
     },
     onSelectionChange: function () {
       refreshOverlayOnly();

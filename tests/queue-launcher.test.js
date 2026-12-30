@@ -218,6 +218,7 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
     clearTimeout: (id) => timers.delete(id),
     setInterval: () => 0,
     clearInterval() {},
+    performance: { now: () => nowMs },
     MutationObserver: class {
       constructor(cb) { observers.push(cb); }
       observe() {}
@@ -347,6 +348,7 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
         runTimers();
       }
     },
+    advance: async (ms) => { for (let i = 0; i < ms; i++) await advanceOneMs(); },
     // How long after a Studio page change the bar gets its next plan.
     msUntilPlanAfterMutation: async () => {
       const plansBefore = bar.plans.length;
@@ -486,6 +488,54 @@ describe('Saved settings reported back to the Studio bar', () => {
     await page.settlePlans();
     assert.deepEqual(plannedCounts(page), [5]);
   });
+});
+
+describe('Settings changes in the Studio bar', () => {
+  // The bar is a stand-in and the fake bridge answers at once, so this times only content.js's own waits.
+  async function openBar() {
+    const bridge = { snapshot: { panelFound: true, durationMs: 600000, fps: 30, renderData: [] } };
+    const page = loadContentScript({ bridge, settings: { strategy: 'interval', intervalSec: 60, intervalStartSec: 60 } });
+    await page.settlePlans();
+    page.bar.plans.length = 0;
+    return page;
+  }
+
+  const changeInterval = (page, intervalSec) => page.bar.callbacks.onSettingsChange({ intervalSec });
+  const plannedCounts = (page) => page.bar.plans.map((plan) => plan.additions.length);
+
+  it('one click plans at once, and its own save builds no second plan', async () => {
+    const page = await openBar();
+    changeInterval(page, 120);
+    await page.advance(1);
+    assert.deepEqual(plannedCounts(page), [5]);
+    await page.advance(1000);
+    assert.deepEqual(page.writes, ['chrome.storage.sync.set settingsV2']);
+    assert.deepEqual(plannedCounts(page), [5]);
+  });
+
+  it('a click after a pause plans at once again', async () => {
+    const page = await openBar();
+    changeInterval(page, 120);
+    await page.advance(120);
+    changeInterval(page, 300);
+    await page.advance(1);
+    assert.deepEqual(plannedCounts(page), [5, 2]);
+  });
+
+  for (const repeatMs of [30, 60]) {
+    it(`a key held with ${repeatMs} ms repeats plans its first value and its last, not each one`, async () => {
+      const page = await openBar();
+      for (let i = 1; i <= 20; i++) {
+        changeInterval(page, i === 20 ? 300 : 119 + i);
+        if (i < 20) await page.advance(repeatMs);
+      }
+      assert.equal(page.bar.plans.length, 1);
+      await page.advance(119);
+      assert.equal(page.bar.plans.length, 1);
+      await page.advance(1);
+      assert.deepEqual(plannedCounts(page), [5, 2]);
+    });
+  }
 });
 
 describe('Guided Queue launcher on the Content list', () => {
