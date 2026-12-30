@@ -814,7 +814,9 @@
         setStatus(false, '');
         return;
       }
-      pingWithRetries(tab.id, PING_ATTEMPTS, function (ok) {
+      // Once Chrome reports 'complete', the manifest's scripts are in or will never come, so a second check cannot help (#59).
+      var attempts = tab.status === 'complete' ? 1 : PING_ATTEMPTS;
+      pingWithRetries(tab.id, attempts, function (ok) {
         if (ok) onPingSucceeded(tab.id);
         else tryReinjectThenPing(tab);
       });
