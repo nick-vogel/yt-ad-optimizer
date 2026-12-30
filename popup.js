@@ -556,6 +556,10 @@
 
   function renderPauseButton(paused, stopping) {
     var btn = $('pause');
+    btn.disabled = stopping;
+    var label = paused ? 'Resume' : 'Pause';
+    // A press on the icon gives no click if the icon is replaced before the release.
+    if (btn.textContent === label) return;
     btn.textContent = '';
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('aria-hidden', 'true');
@@ -563,8 +567,7 @@
     use.setAttribute('href', paused ? '#icon-play' : '#icon-pause');
     svg.appendChild(use);
     btn.appendChild(svg);
-    btn.appendChild(document.createTextNode(paused ? 'Resume' : 'Pause'));
-    btn.disabled = stopping;
+    btn.appendChild(document.createTextNode(label));
   }
 
   function renderRunView() {

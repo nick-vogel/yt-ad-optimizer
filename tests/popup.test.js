@@ -210,6 +210,57 @@ describe('popup notice at the end of a run', () => {
   });
 });
 
+describe('popup Pause button during a run', () => {
+  const paused = { ...running, state: 'paused', pauseReason: 'Paused by user' };
+  const stopping = { ...running, state: 'stopping' };
+  const progress = (popup, state) => popup.receive({ type: 'progress', progress: state }, OWN_TAB);
+  const button = (popup) => {
+    const pause = popup.el('pause');
+    return { label: pause.textContent, icons: pause.querySelectorAll('use').map((u) => u.getAttribute('href')), disabled: pause.disabled };
+  };
+
+  // Only a browser can show the lost click itself: it sends none when the pressed icon is replaced.
+  it('keeps the same icon element while progress messages arrive', () => {
+    const popup = openPopup();
+    progress(popup, running);
+    const icon = popup.el('pause').querySelector('svg');
+    for (const done of [8, 9, 10]) progress(popup, { ...running, done, confirmed: done });
+    assert.equal(popup.el('runCount').textContent, '10 of 59');
+    assert.ok(icon);
+    assert.ok(popup.el('pause').querySelector('svg') === icon);
+  });
+
+  it('changes to Resume when the run pauses and back to Pause when it goes on', () => {
+    const popup = openPopup();
+    progress(popup, running);
+    assert.deepEqual(button(popup), { label: 'Pause', icons: ['#icon-pause'], disabled: false });
+    progress(popup, paused);
+    assert.deepEqual(button(popup), { label: 'Resume', icons: ['#icon-play'], disabled: false });
+    progress(popup, running);
+    assert.deepEqual(button(popup), { label: 'Pause', icons: ['#icon-pause'], disabled: false });
+  });
+
+  it('is disabled while a run is stopping', () => {
+    const popup = openPopup();
+    progress(popup, running);
+    progress(popup, stopping);
+    assert.equal(popup.el('pause').disabled, true);
+  });
+
+  it('is enabled and says Pause in a new run after one that was stopped while paused', () => {
+    const popup = openPopup();
+    for (const state of [running, paused, stopping]) progress(popup, state);
+    finishRun(popup, OWN_TAB);
+    progress(popup, running);
+    assert.deepEqual(button(popup), { label: 'Pause', icons: ['#icon-pause'], disabled: false });
+  });
+
+  it('says Resume in a popup opened during a paused run', () => {
+    const popup = openPopup({ runState: paused });
+    assert.deepEqual(button(popup), { label: 'Resume', icons: ['#icon-play'], disabled: false });
+  });
+});
+
 describe('popup number boxes', () => {
   it('saves 1e2 as 100', () => {
     const popup = openPopup();
