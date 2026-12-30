@@ -940,12 +940,15 @@
     readinessDebounce = setTimeout(function () {
       if (!ensureRuntimeAlive()) return;
       var panel = findActivePanel();
-      if (panel !== activePanelRef) {
+      var isNewPanel = panel !== activePanelRef;
+      if (isNewPanel) {
         if (activePanelRef !== null) resetEditorSession('editor remounted');
         activePanelRef = panel;
       }
       if (panel) {
-        if (executor.getState().state === 'idle') scheduleEmbeddedRefresh(180);
+        // The page has just settled, so a new editor's first plan has nothing to wait for. Not 0, which
+        // scheduleEmbeddedRefresh() turns into its 250 ms default.
+        if (executor.getState().state === 'idle') scheduleEmbeddedRefresh(isNewPanel ? 1 : 180);
       } else {
         if (studioUI) studioUI.unmount();
         if (timelineOverlay) timelineOverlay.hide('no_panel');
