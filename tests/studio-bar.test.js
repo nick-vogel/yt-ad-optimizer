@@ -50,6 +50,7 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
   const timers = new Map();
   let timerId = 0;
   let clock = 1e12; // moves only when a timer runs
+  let background = 'rgb(0, 0, 0)';
   const observers = [];
   const logs = [];
   const sent = [];
@@ -73,7 +74,7 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     MutationObserver: class { constructor(cb) { this.cb = cb; } observe(el) { if (el === doc.body) observers.push(this.cb); } disconnect() {} },
     ResizeObserver: class { observe() {} disconnect() {} },
-    getComputedStyle: () => ({ backgroundColor: 'rgb(0, 0, 0)' }),
+    getComputedStyle: () => ({ backgroundColor: background }),
     setTimeout: (fn, ms) => { timers.set(++timerId, () => { clock += ms || 0; fn(); }); return timerId; },
     Date: { now: () => clock },
     clearTimeout: (id) => timers.delete(id),
@@ -131,6 +132,7 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
     studioMutation: () => observers.forEach((cb) => cb([])),
     storageChange: (next) => onStorageChanged({ settingsV2: { newValue: next } }, 'sync'),
     send: (msg) => onMessage(msg, {}, () => {}),
+    useLightTheme: () => { doc.documentElement.removeAttribute('dark'); background = 'rgb(255, 255, 255)'; },
     count: (id) => doc.querySelectorAll('#' + id).length,
     shadow,
     pins: () => doc.getElementById('midroll-mgr-overlay-host').shadowRoot.querySelectorAll('.pin'),
@@ -221,6 +223,141 @@ describe('Add in the Studio bar', () => {
     page.add().click();
     await page.settle();
     assert.equal(page.renderData.length, 1);
+    assert.equal(page.add().textContent, 'Add 8 slots');
+  });
+});
+
+describe('a page change while the bar is open', () => {
+  const pageChange = async (page) => { page.studioMutation(); await page.settle(); };
+  const every = (page) => page.shadow().querySelector('.quick input');
+  const host = (page) => page.doc.getElementById('midroll-mgr-studio-host');
+  const resize = (el, rect) => { const now = el.getBoundingClientRect(); el.getBoundingClientRect = () => Object.assign({}, now, rect); };
+
+  // A change event passes the elements around the box first, as in a browser.
+  function type(page, box, value) {
+    box.focus();
+    box.value = value;
+    page.shadow().querySelector('.mrm-root').dispatchEvent(new Event('change'));
+    box.dispatchEvent(new Event('change'));
+  }
+
+  async function openInspect() {
+    const page = await openEditor({ settings: INTERVALS });
+    page.click(page.tool('inspect'));
+    await page.settle();
+    return page;
+  }
+
+  it('with nothing new keeps the same Add button', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    const add = page.add();
+    await pageChange(page);
+    assert.ok(page.add() === add, 'the button was replaced');
+  });
+
+  it('with nothing new keeps the same rows in the inspector', async () => {
+    const page = await openInspect();
+    const row = page.rows()[2];
+    await pageChange(page);
+    assert.ok(page.rows()[2] === row, 'the rows were replaced');
+  });
+
+  for (const [where, box, change, before, after] of [
+    ['the bar', every, { intervalSec: 300 }, '60', '300'],
+    ['Customize', (page) => page.shadow().querySelectorAll('#customize-drawer input[type=number]').at(-1), { pacingMs: 500 }, '50', '500'],
+  ]) {
+    it('shows a popup change that came in while the user was typing in ' + where + ', once they leave the box', async () => {
+      const page = await openEditor({ settings: INTERVALS });
+      page.click(page.tool('customize'));
+      box(page).focus();
+      page.storageChange(Object.assign({}, INTERVALS, change));
+      await page.settle();
+      assert.equal(box(page).value, before);
+      page.tool('customize').focus();
+      await pageChange(page);
+      assert.equal(box(page).value, after);
+    });
+  }
+
+  it('drops the old list after a typed value, until the new plan arrives', async () => {
+    const page = await openInspect();
+    const release = page.hold('snapshot');
+    type(page, every(page), '120');
+    page.runTimers(); // the redraw now waits for Studio's slots
+    await page.promises();
+    assert.equal(page.rows().length, 0);
+    release();
+    await page.settle();
+    assert.equal(page.rows().length, 5);
+  });
+
+  it('shows the value in use again after a refused one', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    type(page, every(page), '0');
+    page.tool('inspect').focus();
+    await pageChange(page);
+    assert.equal(every(page).value, '60');
+  });
+
+  it('keeps the panel lined up when the bar moved without a resize', async () => {
+    const page = await openInspect();
+    const style = {};
+    page.shadow().querySelector('.mrm-root').style.setProperty = (name, value) => { style[name] = value; };
+    resize(page.doc.querySelector('ytve-ad-breaks-editor-options-panel'), { top: 100 });
+    resize(host(page), { top: 560 });
+    await pageChange(page);
+    assert.equal(style['--panel-height'], '461px');
+  });
+
+  it('fits the bar again when its text got wider without a resize', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    const bar = page.shadow().querySelector('.bar');
+    bar.scrollWidth = 10;
+    await pageChange(page);
+    assert.ok(bar.classList.contains('dense'));
+  });
+
+  it('moves the quick controls out of a bar that got narrow', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    assert.ok(every(page));
+    resize(host(page), { width: 700 });
+    await pageChange(page);
+    assert.ok(!every(page), 'the quick controls stayed in the bar');
+    page.click(page.tool('customize'));
+    assert.ok(page.shadow().querySelector('#customize-drawer .quick'));
+  });
+
+  it('draws the waveform again for a panel that got wider', async () => {
+    const page = await openInspect();
+    const canvas = page.shadow().querySelector('canvas');
+    resize(page.doc.querySelector('ytve-ad-breaks-editor-options-panel'), { width: 400 });
+    await pageChange(page);
+    assert.ok(page.shadow().querySelector('canvas') !== canvas, 'the waveform was drawn for the old width');
+  });
+
+  it('draws the waveform in the colors of the new theme', async () => {
+    const page = await openInspect();
+    const color = () => page.shadow().querySelector('canvas').getContext('2d').fillStyle;
+    assert.equal(color(), '#888');
+    page.useLightTheme();
+    await pageChange(page);
+    assert.equal(color(), '#666');
+  });
+
+  it('shows a plan that arrived while Studio had taken the bar off the page', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    page.renderData.push({ placementTimeMs: 60000, type: 'manual', manualMidrollQualityDisplayType: 'unknown' });
+    const release = page.hold('snapshot');
+    page.studioMutation();
+    for (let i = 0; i < 2; i++) { page.runTimers(); await page.promises(); }
+    const bar = host(page);
+    const parent = bar.parentNode;
+    bar.remove();
+    release();
+    await page.settle();
+    parent.insertBefore(bar, page.doc.querySelector('ytve-timeline'));
+    await pageChange(page);
+    assert.ok(host(page) === bar);
     assert.equal(page.add().textContent, 'Add 8 slots');
   });
 });

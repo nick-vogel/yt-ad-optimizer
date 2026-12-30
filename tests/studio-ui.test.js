@@ -181,7 +181,7 @@ describe('Studio bar number boxes', () => {
     const shadow = doc.body.querySelector('#midroll-mgr-studio-host').shadowRoot;
     const numberInputs = () => shadow.querySelectorAll('input[type=number]');
     const openCustomize = () => shadow.querySelector('button[data-tool=customize]').click();
-    return { shadow, numberInputs, openCustomize, changes };
+    return { ui, shadow, numberInputs, openCustomize, changes };
   }
 
   function assertStepButtons(input) {
@@ -220,5 +220,41 @@ describe('Studio bar number boxes', () => {
     const inputs = bar.numberInputs();
     assert.equal(inputs.length, 2);
     inputs.forEach(assertStepButtons);
+  });
+
+  // Each part alone, because content.js usually sends them together.
+  const plan = () => ({ ok: true, strategy: 'interval', additions: [{ timeMs: 60000, kind: 'interval' }], removals: [], skipped: [] });
+  const text = (selector) => (bar) => bar.shadow.querySelector(selector).textContent;
+  for (const [name, patch, read, shown] of [
+    ['plan', () => ({ plan: Object.assign(plan(), { additions: [] }) }), text('.btn-primary'), 'No slots to add'],
+    ['list of slots', () => ({ snapshot: { slots: [{ timeMs: 1000, type: 'manual', quality: 'unknown' }] } }), (bar) => bar.shadow.querySelectorAll('.list-col .seg button')[2].textContent, 'Existing (1)'],
+    ['error', () => ({ errorText: 'No waveform' }), text('[data-tool=inspect] .tool-text'), 'Plan issue'],
+    ['run to revert', () => ({ runState: { state: 'idle', canRevert: true } }), (bar) => bar.shadow.querySelectorAll('[aria-label="Revert run"]').length, 1],
+    ['setting', () => ({ settings: { intervalSec: 300 } }), (bar) => bar.numberInputs()[0].value, '300'],
+    ['pin status', () => ({ overlayStatus: { aligned: false, reason: 'zoomed_or_panned' } }), text('[data-tool=legend] .tool-text'), 'Pins hidden'],
+  ]) {
+    it('draws a new ' + name + ', and draws nothing when the same one comes again', () => {
+      const bar = mountBar({ strategy: 'interval' });
+      bar.ui.updateState({ plan: plan() });
+      bar.shadow.querySelector('button[data-tool=inspect]').click();
+      assert.notEqual(read(bar), shown);
+      bar.ui.updateState(patch());
+      assert.equal(read(bar), shown);
+      const add = bar.shadow.querySelector('.btn-primary');
+      bar.ui.updateState(patch());
+      assert.ok(bar.shadow.querySelector('.btn-primary') === add, 'the button was replaced');
+    });
+  }
+
+  it('draws the waveform again only for a new analysis', () => {
+    const bar = mountBar({ strategy: 'interval' });
+    const analysis = { ok: true };
+    bar.ui.updateState({ plan: plan(), analysis });
+    bar.shadow.querySelector('button[data-tool=inspect]').click();
+    const canvas = bar.shadow.querySelector('canvas');
+    bar.ui.updateState({ analysis });
+    assert.ok(bar.shadow.querySelector('canvas') === canvas, 'the waveform was replaced');
+    bar.ui.updateState({ analysis: { ok: true } });
+    assert.ok(bar.shadow.querySelector('canvas') !== canvas, 'the old waveform stayed');
   });
 });
