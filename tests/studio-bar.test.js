@@ -335,7 +335,7 @@ describe('a page change while the bar is open', () => {
     const parent = bar.parentNode;
     page.tool('customize').focus();
     bar.remove();
-    page.storageChange(Object.assign({}, INTERVALS, { intervalSec: 300 }));
+    page.storageChange(Object.assign({}, INTERVALS, { intervalSec: 300, pacingMs: 100 }));
     parent.insertBefore(bar, page.doc.querySelector('ytve-timeline'));
     await pageChange(page);
     assert.ok(host(page) === bar);
@@ -353,7 +353,7 @@ describe('a page change while the bar is open', () => {
     assert.ok(page.button('Resume'), 'the run did not pause');
     assert.ok(page.panelOpen(), 'the panel closed under the user');
     page.button('Resume').focus();
-    page.storageChange(INTERVALS);
+    page.storageChange(Object.assign({}, INTERVALS, { pacingMs: 100 }));
     assert.ok(page.button('Resume'), 'the run did not stay paused');
     assert.ok(!page.panelOpen(), 'the panel stayed open');
   });
