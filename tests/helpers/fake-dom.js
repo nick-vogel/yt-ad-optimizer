@@ -103,6 +103,10 @@ class DomEl extends EventTarget {
   removeChild(child) {
     const i = this.childNodes.indexOf(child);
     if (i >= 0) this.childNodes.splice(i, 1);
+    // A browser drops focus from an element that leaves the page.
+    for (let cur = this; cur; cur = cur.parentNode) {
+      if (cur.isShadowRoot && cur.activeElement && child.contains && child.contains(cur.activeElement)) cur.activeElement = null;
+    }
     child.parentNode = null;
     return child;
   }
@@ -112,9 +116,14 @@ class DomEl extends EventTarget {
     for (let cur = node; cur; cur = cur.parentNode) if (cur === this) return true;
     return false;
   }
-  closest() { return null; }
+  closest(sel) {
+    const test = compileSelector(sel);
+    for (let cur = this; cur && cur.nodeType === 1 && !cur.isShadowRoot; cur = cur.parentNode) if (test(cur)) return cur;
+    return null;
+  }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
   focus() {
+    if (this.disabled || !this.isConnected) return;
     for (let cur = this.parentNode; cur; cur = cur.parentNode) {
       if (cur.isShadowRoot) { cur.activeElement = this; return; }
     }
@@ -122,6 +131,7 @@ class DomEl extends EventTarget {
   }
   blur() {}
   scrollIntoView() {}
+  getContext() { return CANVAS; }
   getBoundingClientRect() { return { top: 500, left: 0, right: 1200, bottom: 548, width: 1200, height: 48 }; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   querySelectorAll(sel) {
@@ -137,15 +147,46 @@ REFLECTED.forEach((k) => Object.defineProperty(DomEl.prototype, k, {
   set(v) { this.attrs.set(k, String(v)); },
 }));
 
+// A canvas context that accepts every call and draws nothing.
+const CANVAS = new Proxy({}, {
+  get: (target, key) => (key in target ? target[key] : key === 'measureText' ? () => ({ width: 10 }) : () => {}),
+});
+
+// Selector lists, descendants, tags, ids, classes, and [attr], [attr=value] and [attr*=value].
 function compileSelector(sel) {
-  const tag = (sel.match(/^[a-zA-Z][\w-]*/) || [''])[0].toUpperCase();
-  const ids = [...sel.matchAll(/#([\w-]+)/g)].map((m) => m[1]);
-  const classes = [...sel.matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
-  const attrs = [...sel.matchAll(/\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]/g)].map((m) => [m[1], m[2]]);
+  const list = sel.match(/(?:\[[^\]]*\]|[^,[])+/g).map((one) => one.trim().match(/(?:\[[^\]]*\]|[^\s[])+/g).map(compileSimple));
+  return (el) => list.some((parts) => {
+    if (!parts[parts.length - 1](el)) return false;
+    let at = parts.length - 2;
+    for (let cur = el.parentNode; cur && at >= 0; cur = cur.parentNode) if (cur.tagName && parts[at](cur)) at--;
+    return at < 0;
+  });
+}
+
+function compileSimple(sel) {
+  const plain = sel.replace(/\[[^\]]*\]/g, '');
+  const tag = (plain.match(/^[a-zA-Z][\w-]*/) || [''])[0].toUpperCase();
+  const ids = [...plain.matchAll(/#([\w-]+)/g)].map((m) => m[1]);
+  const classes = [...plain.matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
+  const attrs = [...sel.matchAll(/\[([\w-]+)(?:(\*?=)["']?([^"'\]]*)["']?( i)?)?\]/g)];
   return (el) => (!tag || el.tagName === tag) &&
     ids.every((id) => el.id === id) &&
     classes.every((c) => el.classList.contains(c)) &&
-    attrs.every(([k, v]) => (v === undefined ? el.hasAttribute(k) : el.getAttribute(k) === v));
+    attrs.every(([, k, op, v]) => el.hasAttribute(k) && (!op || (op === '=' ? el.getAttribute(k) === v : el.getAttribute(k).includes(v))));
+}
+
+// Presses a key where the focus is and lets it travel up like a browser does. Returns true when it
+// reached the page outside the extension's own shadow root.
+function pressKey(doc, shadow, key) {
+  let stopped = false;
+  const target = shadow.activeElement || doc.body;
+  for (let cur = target; cur; cur = cur.parentNode || cur.host) {
+    const ev = new Event('keydown', { cancelable: true });
+    Object.defineProperties(ev, { key: { value: key }, target: { value: target }, stopPropagation: { value: () => { stopped = true; } } });
+    cur.dispatchEvent(ev);
+    if (stopped) return false;
+  }
+  return true;
 }
 
 function parseInto(parent, html) {
@@ -195,4 +236,4 @@ function runFiles(sandbox, files) {
   }
 }
 
-module.exports = { ROOT, createDom, parseInto, runFiles };
+module.exports = { ROOT, createDom, parseInto, pressKey, runFiles };

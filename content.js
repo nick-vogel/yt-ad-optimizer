@@ -714,6 +714,7 @@
   var studioUI = StudioUI ? StudioUI.createStudioUI({
     onSettingsChange: function (nextSettings) {
       currentSettings = Object.assign({}, currentSettings, nextSettings);
+      embeddedRefreshSeq++; // a plan still being built is for the old settings
       persistSettingsSoon();
       scheduleEmbeddedRefresh(120);
     },
@@ -728,6 +729,7 @@
     onApply: function (opts) {
       var cfg = configFromSettings(currentSettings);
       cfg.excludedKeys = (opts && opts.excludedKeys) || [];
+      cfg.expectedCount = opts && opts.expectedCount;
       handleApply(cfg);
     },
     onPause: function () { executor.pause('Paused by user'); },
@@ -994,6 +996,7 @@
     var next = changes[SETTINGS_V2_KEY].newValue;
     if (!next || typeof next !== 'object') return;
     currentSettings = Object.assign({}, Planner.DEFAULT_SETTINGS, next);
+    embeddedRefreshSeq++;
     if (studioUI) studioUI.updateState({ settings: currentSettings });
     if (executor.getState().state === 'idle') scheduleEmbeddedRefresh(150);
   }
@@ -1140,52 +1143,64 @@
     };
   }
 
+  // True when the bar's button showed another count than the plan has now, for example because the
+  // slots in Studio changed since. The refresh after the run then shows the new count.
+  function countChanged(config, count) {
+    if (!Number.isFinite(config.expectedCount) || config.expectedCount === count) return false;
+    log('Nothing was changed: the plan now has ' + count + ', not ' + config.expectedCount + '. Check the new count and try again.', 'warn');
+    return true;
+  }
+
+  async function applyPlan(config) {
+    var built = await buildCurrentPlanDetailed(config);
+    var plan = built.plan;
+    if (!plan || !plan.ok) {
+      log('Aborted: ' + ((plan && plan.reason) || 'Unable to build plan'), 'error');
+      return;
+    }
+
+    var excl = new Set(Array.isArray(config.excludedKeys) ? config.excludedKeys : []);
+
+    if (plan.strategy === 'cleanup') {
+      var filteredRemovals = plan.removals.filter(function (r) { return !excl.has('rem:' + r.timeMs); });
+      if (countChanged(config, filteredRemovals.length)) return;
+      log('Found ' + plan.stats.found + ' slots: keeping ' + (plan.stats.found - filteredRemovals.length) + ', removing ' + filteredRemovals.length);
+      safeSendMessage({
+        type: 'summary',
+        found: plan.stats.found,
+        keeping: plan.stats.found - filteredRemovals.length,
+        deleting: filteredRemovals.length,
+      });
+      if (!filteredRemovals.length) {
+        log('Nothing to remove; all slots pass filter.');
+        return;
+      }
+      var delRes = await executor.runDeletions(filteredRemovals, { pacingMs: config.pacingMs });
+      log('Removed ' + delRes.confirmed + '/' + delRes.total + ' slots.');
+    } else {
+      var filteredAdditions = plan.additions.filter(function (a) { return !excl.has('add:' + a.timeMs); });
+      if (countChanged(config, filteredAdditions.length)) return;
+      log('Planned ' + filteredAdditions.length + ' additions (' + plan.existingCount + ' existing, ' + plan.skipped.length + ' skipped)');
+      if (!filteredAdditions.length) {
+        log('No new slots to add with current settings.');
+        return;
+      }
+      var filteredPlan = Object.assign({}, plan, { additions: filteredAdditions });
+      var insRes = await executor.runInsertions(filteredPlan, { pacingMs: config.pacingMs });
+      log('Added ' + insRes.confirmed + '/' + insRes.total + ' slots. Review and click Continue/Save in Studio.');
+    }
+  }
+
   async function handleApply(config) {
     clearLogs();
     log('=== Starting ' + (config.strategy || 'quiet') + ' run (v' + VERSION + ') ===');
     try {
-      var built = await buildCurrentPlanDetailed(config);
-      var plan = built.plan;
-      if (!plan || !plan.ok) {
-        log('Aborted: ' + ((plan && plan.reason) || 'Unable to build plan'), 'error');
-        log('=== Complete ===');
-        return;
-      }
-
-      var excl = new Set(Array.isArray(config.excludedKeys) ? config.excludedKeys : []);
-
-      if (plan.strategy === 'cleanup') {
-        var filteredRemovals = plan.removals.filter(function (r) { return !excl.has('rem:' + r.timeMs); });
-        log('Found ' + plan.stats.found + ' slots: keeping ' + (plan.stats.found - filteredRemovals.length) + ', removing ' + filteredRemovals.length);
-        safeSendMessage({
-          type: 'summary',
-          found: plan.stats.found,
-          keeping: plan.stats.found - filteredRemovals.length,
-          deleting: filteredRemovals.length,
-        });
-        if (!filteredRemovals.length) {
-          log('Nothing to remove; all slots pass filter.');
-          log('=== Complete ===');
-          return;
-        }
-        var delRes = await executor.runDeletions(filteredRemovals, { pacingMs: config.pacingMs });
-        log('Removed ' + delRes.confirmed + '/' + delRes.total + ' slots.');
-      } else {
-        var filteredAdditions = plan.additions.filter(function (a) { return !excl.has('add:' + a.timeMs); });
-        log('Planned ' + filteredAdditions.length + ' additions (' + plan.existingCount + ' existing, ' + plan.skipped.length + ' skipped)');
-        if (!filteredAdditions.length) {
-          log('No new slots to add with current settings.');
-          log('=== Complete ===');
-          return;
-        }
-        var filteredPlan = Object.assign({}, plan, { additions: filteredAdditions });
-        var insRes = await executor.runInsertions(filteredPlan, { pacingMs: config.pacingMs });
-        log('Added ' + insRes.confirmed + '/' + insRes.total + ' slots. Review and click Continue/Save in Studio.');
-      }
+      await applyPlan(config);
     } catch (err) {
       log('Unexpected error: ' + ((err && err.message) || String(err)), 'error');
     }
     log('=== Complete ===');
+    // Sent after every run, one with nothing to do included: the popup's end notice waits for it.
     safeSendMessage({ type: 'done', runState: executor.getState() });
     scheduleEmbeddedRefresh(200);
   }
