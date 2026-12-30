@@ -145,3 +145,21 @@
 **Not ready to merge.** Two proven MEDIUM breaks block the merge:
 1. Waveform-wait refresh runs or finishes during an active executor run (MEDIUM, introduced — merge blocker).
 2. Navigation session reset leaves a queued refresh timer armed, showing the previous video's plan on a reused panel (MEDIUM, pre-existing/exposed — merge blocker).
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `8d8afb0` yt-ad-optimizer#61 pre-PR review 3 finding 1: Keep the plan refresh out of a run | red→green: `node --test docs/reviews/yt-ad-optimizer-61/repro/break-refresh-during-run.test.js` (3 of 3 pass), and 3 new tests in `tests/late-waveform.test.js` that fail without the fix | 0 | fixed, proved by execution |
+| 2 (MEDIUM) | `4b9e537` yt-ad-optimizer#61 pre-PR review 3 finding 2: Drop a due plan refresh when Studio opens another video | red→green: `node --test docs/reviews/yt-ad-optimizer-61/repro/break-reset-session-stale-timer.test.js`, and 1 new test in `tests/late-waveform.test.js` that fails without the fix | 0 | fixed, proved by execution |
+
+After both fixes `node --test tests/*.test.js` passes 183 of 183, and `node --check` passes on every tracked `.js` file.
+
+Each of the two checks in finding 1 is needed. With only the check at the start, the long-video test fails. With only the check after the plan is built, the other two fail.
+
+### Open, not fixed
+- A run that a navigation stops still shows the last video's plan on a reused panel. `resetEditorSession('navigation')` stops the run, then `handleApply` ends and calls `scheduleEmbeddedRefresh(200)`, which is after the reset cancelled the timer and before the 450 ms settle time is over. Executed with the harness of `tests/late-waveform.test.js`: pause an Intervals run, change `location.href` with the old video's data still on the page, and wait 500 ms. The bar shows `Add 9 slots` of the last video, then `Add 6 slots` when the new data is there. `content.js` from `88073ec` does the same, so this branch did not introduce it. Not fixed because the finding 2 brief lists that call under Do not touch.
+
+## Approach decisions
+- A plan refresh runs only while the executor is idle, checked in `refreshEmbeddedSurface()` before it starts and after the plan is built. Its callers stay as they are, and the refresh that every run and revert schedules at its end makes up for a dropped one (finding 1, `8d8afb0`).
+- `resetEditorSession()` cancels the scheduled refresh beside `embeddedRefreshSeq++`, as review 1 recorded (finding 2, `4b9e537`).
