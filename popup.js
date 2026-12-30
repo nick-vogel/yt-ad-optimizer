@@ -44,7 +44,6 @@
   var SAVE_DEBOUNCE_MS = 250;
   var PING_ATTEMPTS = 3;
   var PING_GAP_MS = 300;
-  var POST_INJECT_WAIT_MS = 400;
 
   var isReady = false;
   var isOnStudioTab = false;
@@ -800,12 +799,10 @@
     }).catch(function () {});
 
     isolated.then(function () { return main; }).then(function () {
-      setTimeout(function () {
-        pingWithRetries(tab.id, PING_ATTEMPTS, function (ok) {
-          if (ok) onPingSucceeded(tab.id);
-          else setStatus(false, '');
-        });
-      }, POST_INJECT_WAIT_MS);
+      pingWithRetries(tab.id, PING_ATTEMPTS, function (ok) {
+        if (ok) onPingSucceeded(tab.id);
+        else setStatus(false, '');
+      });
     }).catch(function () {
       setStatus(false, '');
     });
