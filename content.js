@@ -680,7 +680,11 @@
   async function fetchEnvelope() {
     var res = await callBridge('envelope', { windowMs: Audio.DEFAULT_WINDOW_MS, hopMs: Audio.DEFAULT_HOP_MS }, 8000);
     if (!res || !res.success || !res.data || !res.data.b64) {
-      return { ok: false, reason: (res && res.info) || 'Audio waveform unavailable' };
+      return {
+        ok: false,
+        reason: (res && res.info) || 'Audio waveform unavailable',
+        unreadable: !!(res && res.data && res.data.unreadable),
+      };
     }
     var d = res.data;
     if (cachedEnvelope && cachedEnvelope.key === d.key) {
@@ -812,7 +816,7 @@
     var built = await buildCurrentPlanDetailed(cfg);
     if (seq !== embeddedRefreshSeq) return;
 
-    waveformWait = built.needsWaveform ? { panel: panel, seq: seq, tried: !!waveformWait && waveformWait.tried } : null;
+    waveformWait = built.needsWaveform ? { panel: panel, seq: seq, tried: !!built.unreadable } : null;
     lastSnapshot = built.snapshot || null;
     lastAnalysis = built.analysis || null;
     lastPlan = built.plan || null;
@@ -1110,6 +1114,7 @@
           snapshot: snap,
           analysis: null,
           needsWaveform: true,
+          unreadable: !!envRes.unreadable,
           plan: { ok: false, strategy: strategy, reason: envRes.reason || 'Video duration unavailable' },
         };
       }

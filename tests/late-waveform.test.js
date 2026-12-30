@@ -11,6 +11,7 @@ const { createDom, runFiles } = require('./helpers/fake-dom.js');
 const QUIET = { strategy: 'quiet', preset: 'aggressive' };
 const INTERVALS = { strategy: 'interval', intervalSec: 60, intervalStartSec: 60 };
 const VIDEO = { durationMs: 1200000, waveform: speech(1200) };
+const LONG_VIDEO = { durationMs: 4200000, waveform: speech(4200) }; // the page reads it in 3 parts
 const OTHER_VIDEO = { durationMs: 600000, waveform: speech(600) };
 
 // 10 samples a second, with 2 quiet seconds in every 30.
@@ -52,7 +53,7 @@ async function openEditor({ settings = QUIET, durationMs = 0, waveform = null } 
   let everyMs = 1; // timers fire only at multiples of this
   let timerId = 0;
   const timers = new Map();
-  const addTimer = (fn, ms, repeat) => { timers.set(++timerId, { fn, at: clock + (ms || 0), repeat }); return timerId; };
+  const addTimer = (fn, ms, repeat) => { timers.set(++timerId, { fn, at: clock + (ms || (everyMs > 1 ? 1 : 0)), repeat }); return timerId; };
   const firesAt = (t) => Math.max(clock, Math.ceil(t.at / everyMs) * everyMs);
   const observers = [];
   const sent = [];
@@ -219,6 +220,41 @@ describe('Quiet Breaks while the waveform is late', () => {
     assert.match(page.add().textContent, PLAN);
   });
 
+  for (const [name, duringTheTry] of [
+    ['the waveform was gone during the try and is back before the next look', () => {}],
+    ['a preset is chosen during a try without the waveform', (page) => page.shadow().querySelector('button[data-focus-key="preset:medium"]').click()],
+  ]) {
+    it('makes the plan when ' + name, async () => {
+      const page = await openEditor({ durationMs: VIDEO.durationMs });
+      await page.wait(5900);
+      page.deliver(VIDEO);
+      await page.wait(100); // the page is asked now, and the refresh is due in 1 ms
+      page.deliver({ waveform: null });
+      await page.wait(50);
+      duringTheTry(page);
+      await page.wait(3650); // the try has failed, and the next look is less than 1 s away
+      assert.equal(page.add().textContent, 'Apply');
+      page.deliver(VIDEO);
+      await page.wait(5000);
+      assert.match(page.add().textContent, PLAN);
+    });
+  }
+
+  it('makes the plan of a long video when the try ran out of time in a hidden tab', async () => {
+    const page = await openEditor({ durationMs: LONG_VIDEO.durationMs });
+    await page.wait(5900);
+    page.slowTimers(60000);
+    const before = page.count('envelope');
+    page.deliver(LONG_VIDEO);
+    for (let i = 0; i < 5 && page.count('envelope') === before; i++) await page.wait(60000);
+    assert.equal(page.count('envelope') - before, 1, 'the waveform was not tried');
+    await page.wait(60000);
+    assert.equal(page.add().textContent, 'Apply');
+    page.slowTimers(1);
+    await page.wait(5000);
+    assert.match(page.add().textContent, PLAN);
+  });
+
   it('leaves the plan to a refresh that is already waiting for the waveform', async () => {
     const page = await openEditor({ durationMs: VIDEO.durationMs });
     await page.wait(6000);
@@ -314,6 +350,22 @@ describe('Quiet Breaks while the waveform is late', () => {
     await page.wait(20000);
     assert.equal(page.count('envelope') - before, 1);
     assert.equal(page.count('capabilities'), asked);
+    page.deliver(VIDEO);
+    page.studioMutation();
+    await page.wait(1100);
+    assert.match(page.add().textContent, PLAN);
+  });
+
+  it('says why a waveform cannot be read when it arrives during the try, and does not try it again', async () => {
+    const page = await openEditor({ durationMs: VIDEO.durationMs });
+    await page.wait(1500); // the first try is waiting for the waveform
+    page.deliver({ waveform: { length: 12000, get 0() { throw new Error('unreadable'); } } });
+    await page.wait(1000);
+    page.shadow().querySelector('button[data-tool=inspect]').click();
+    assert.ok(page.shadow().querySelector('#inspector-drawer').textContent.includes('unreadable'));
+    await page.wait(20000);
+    assert.equal(page.count('envelope'), 1);
+    assert.equal(page.count('capabilities'), 1);
     page.deliver(VIDEO);
     page.studioMutation();
     await page.wait(1100);
