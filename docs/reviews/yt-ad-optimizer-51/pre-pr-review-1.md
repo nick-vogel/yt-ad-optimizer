@@ -209,3 +209,21 @@ tests added: 1 (`finds the same quiet parts as a full scan of the loudness level
 
 ## Verdict
 **Not ready.** Fix the 2 Confirmed MEDIUM test-quality findings (Finding 1 and Finding 2) in `tests/audio-analysis.test.js` before opening the PR. Zero defects were found in `lib/audio-analysis.js` itself.
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `12717f5` | red→green: `node docs/reviews/yt-ad-optimizer-51/repro/shared-window-mutation.test.js` (3 of 3 pass), and 13 of 13 mutations of `slidingQuantile` and the window loop now fail the test. On the old test `M11` to `M14` stayed green | 0 | fixed, proved by execution |
+| 2 (MEDIUM) | `0fc34dd` | red→green: `node --test docs/reviews/yt-ad-optimizer-51/repro/infinite-samples-fixture.test.js` | 0 | fixed, proved by execution |
+
+After both fixes `node --test tests/*.test.js` passes 153 of 153, and `node --check` passes on every tracked `.js` file. Nothing under `lib/` changed in this round.
+
+**Run the finding 1 repro with plain `node`, without `--test`.** The brief's command, `node --test`, sets `NODE_TEST_CONTEXT`. The repro's first two cases pass that on to a nested `node --test`, which then skips every file and exits 0. Those two cases therefore fail under that command whatever the test does (Node v26.3.0). The repro file is unchanged.
+
+The 13 mutations are `M11` to `M14` as this review names them, plus 9 written for this round, because the doc does not define `M1` to `M9`.
+
+## Approach decisions
+
+- Finding 1: the test works out its expected thresholds itself, from `analysis.db`, and never loads a patched copy of `lib/audio-analysis.js`. The envelope round-trip test in the same file computes its expected levels the same way.
+- Finding 2: a fixture for infinite samples uses adjacent pairs, under 1% of the hops, so they pass the P99 reference and the 3-hop median filter. The dense case stays as a second fixture.
