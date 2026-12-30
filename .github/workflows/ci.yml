@@ -20,7 +20,8 @@ jobs:
       # Compiles every file in one process. `node --check` reads only its first file, and a process per file is slower.
       - name: Check JavaScript syntax
         shell: bash
-        run: git ls-files -z '*.js' | xargs -0 -r node -e 'for (const file of process.argv.slice(1)) vm.compileFunction(fs.readFileSync(file, "utf8").replace(/^#!.*/, ""), [], { filename: file })'
+        run: |
+          git ls-files -z '*.js' | xargs -0 -r node -e 'for (const file of process.argv.slice(1)) vm.compileFunction(fs.readFileSync(file, "utf8").replace(/^#!.*/, ""), [], { filename: file })'
       # Includes tests/manifest.test.js and tests/package.test.js, which validate manifest.json and the files it names.
       - name: Run tests
         run: node --test tests/*.test.js
