@@ -11,7 +11,9 @@
   var PROTOCOL_VERSION = 2;
   var DEFAULT_WINDOW_MS = 100;
   var DEFAULT_HOP_MS = 50;
-  var CHUNK_HOPS = 4000; // yields every ~200s of audio to keep 12h+ videos responsive
+  // Yields every ~2,000 s of audio. A yield costs a timer wait of 4 ms or more, and a part has to stay
+  // under 50 ms on a slow computer: this size did with the CPU slowed 20x in Chromium (#47).
+  var CHUNK_HOPS = 40000;
 
   var envelopeCache = null; // { key, b64, maxRms, length, hopMs, windowMs, durationMs, sampleRate }
 
