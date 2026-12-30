@@ -31,6 +31,16 @@ function makeSyntheticWaveform({ durationSec, sampleRate = 100, speechAmp = 0.25
   return samples;
 }
 
+// lib/audio-analysis.js with the sliding quantile swapped for histogramQuantile(), which scans every bin.
+function loadWithFullScan() {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'audio-analysis.js'), 'utf8');
+  const parts = src.split(/= slidingQuantile\(\w+, /);
+  assert.equal(parts.length, 3, 'expected two sliding quantiles to swap');
+  const mod = { exports: {} };
+  new Function('module', parts.join('= histogramQuantile('))(mod);
+  return mod.exports;
+}
+
 describe('audio-analysis', () => {
   it('stays immune to a single loud SFX spike that broke v1.4 global-peak thresholding', () => {
     const durationSec = 180;
@@ -135,6 +145,35 @@ describe('audio-analysis', () => {
     assert.equal(analysis.runs.length, 1);
     assert.ok(Math.abs(analysis.runs[0].startMs - (11 * 3600 + 55 * 60) * 1000) <= 100);
     assert.ok(elapsed < 2000, `12h analysis took too long: ${elapsed}ms`);
+  });
+
+  it('finds the same quiet parts as a full scan of the loudness levels at every hop', () => {
+    const fullScan = loadWithFullScan();
+    let seed = 51;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const envelopeOf = (length, levelAt) => ({ rms: Float32Array.from({ length }, (_, i) => levelAt(i)), hopMs: 50 });
+    const speech = (i) => (i % 400 < 60 ? 0.004 : 0.3) * (0.5 + random());
+
+    // The default window is 601 hops: the hop itself and 300 on each side.
+    const analyzed = {
+      'speech with pauses': envelopeOf(5000, speech),
+      'shorter than half a window': envelopeOf(250, speech),
+      'one hop short of a window': envelopeOf(600, speech),
+      'exactly one window': envelopeOf(601, speech),
+      'one hop past a window': envelopeOf(602, speech),
+      'any level from 0 to -100 dB': envelopeOf(5000, () => 10 ** (-5 * random())),
+      // 12 to 18 dB between speech and background: only there does the speech level set the threshold.
+      'soft speech over noise after a loud part': envelopeOf(5000, (i) => (i < 1000 ? 0.5 : i % 400 < 100 ? 0.017 : 0.1) * (0.5 + random())),
+      'long silence between speech': envelopeOf(5000, (i) => (i > 1000 && i < 4000 ? 0 : speech(i))),
+      'constant sound that drops once': envelopeOf(3000, (i) => (i < 1500 ? 0.3 : 0.001)),
+      'steady rise and fall': envelopeOf(4000, (i) => 10 ** (-5 * Math.abs(1 - i / 2000))),
+      'infinite samples': envelopeOf(3000, (i) => (i % 97 === 0 ? Infinity : speech(i))),
+    };
+    for (const [name, envelope] of Object.entries(analyzed)) {
+      const analysis = Audio.analyzeEnvelope(envelope);
+      assert.equal(analysis.ok, true, name);
+      assert.deepEqual(analysis, fullScan.analyzeEnvelope(envelope), name);
+    }
   });
 
   it('round-trips RMS envelopes through Uint16 base64 codec with negligible error', () => {
