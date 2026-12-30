@@ -244,6 +244,15 @@ describe('a page change while the bar is open', () => {
     box.dispatchEvent(new Event('change'));
   }
 
+  // A click on another control moves focus there before the box reports its change, as in a browser.
+  function typeAndLeaveTo(page, box, value, next) {
+    box.focus();
+    box.value = value;
+    next.focus();
+    page.shadow().querySelector('.mrm-root').dispatchEvent(new Event('change'));
+    box.dispatchEvent(new Event('change'));
+  }
+
   async function openInspect() {
     const page = await openEditor({ settings: INTERVALS });
     page.click(page.tool('inspect'));
@@ -306,6 +315,57 @@ describe('a page change while the bar is open', () => {
     await pageChange(page);
     assert.ok(page.add() === add, 'the button was replaced');
     assert.ok(page.hasFocus(add));
+  });
+
+  for (const [what, typed, shown] of [
+    ['a new pacing', '500', '500'],
+    ['a pacing over the limit', '5000', '2000'],
+    ['a refused pacing', '0', '50'],
+  ]) {
+    it('keeps the same Add button when the user goes to it right after typing ' + what, async () => {
+      const page = await openEditor({ settings: INTERVALS });
+      page.click(page.tool('customize'));
+      const add = page.add();
+      typeAndLeaveTo(page, pacing(page), typed, add);
+      await pageChange(page);
+      assert.equal(pacing(page).value, shown);
+      assert.ok(page.add() === add, 'the button was replaced');
+    });
+  }
+
+  it('keeps the same rows in the inspector when the user goes to one right after typing a refused value in the bar', async () => {
+    const page = await openInspect();
+    const row = page.rows()[0];
+    typeAndLeaveTo(page, every(page), '0', row);
+    await pageChange(page);
+    assert.equal(every(page).value, '60');
+    assert.ok(page.rows()[0] === row, 'the rows were replaced');
+  });
+
+  for (const [name, settings, tool, box, shown] of [
+    ['Start', INTERVALS, null, (page) => page.shadow().querySelectorAll('.quick input[type=number]')[1], '60'],
+    ['the Cleanup gap', { strategy: 'cleanup', cleanupFlaggedOnly: false, cleanupMinGapSec: 90 }, null, every, '90'],
+    ['the Quiet Breaks gap', { strategy: 'quiet', quietMinGapSec: 200 }, 'customize', (page) => page.shadow().querySelectorAll('#customize-drawer input[type=number]')[0], '200'],
+    ['the Quiet Breaks length', { strategy: 'quiet', quietMinSilenceMs: 1500 }, 'customize', (page) => page.shadow().querySelectorAll('#customize-drawer input[type=number]')[1], '1.5'],
+  ]) {
+    it('shows the value in use again after a refused one in ' + name, async () => {
+      const page = await openEditor({ settings });
+      if (tool) page.click(page.tool(tool));
+      assert.equal(box(page).value, shown);
+      typeAndLeaveTo(page, box(page), '-1', page.tool('inspect'));
+      await pageChange(page);
+      assert.equal(box(page).value, shown);
+    });
+  }
+
+  it('shows the value in use again after a refused one in a narrow bar, where the box is in Customize', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    resize(host(page), { width: 700 });
+    page.click(page.tool('customize'));
+    assert.ok(page.shadow().querySelector('#customize-drawer .quick'));
+    typeAndLeaveTo(page, every(page), '0', page.add());
+    await pageChange(page);
+    assert.equal(every(page).value, '60');
   });
 
   it('with nothing new keeps the same rows in the inspector while the user is in a bar box', async () => {
