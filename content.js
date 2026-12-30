@@ -1004,11 +1004,17 @@
   document.addEventListener('input', onViewportShift, true);
   document.addEventListener('change', onViewportShift, true);
 
+  function sameSettings(a, b) {
+    return Object.keys(Object.assign({}, a, b)).every(function (key) { return a[key] === b[key]; });
+  }
+
   function onStorageChanged(changes, area) {
     if (area !== 'sync' || !changes[SETTINGS_V2_KEY]) return;
     var next = changes[SETTINGS_V2_KEY].newValue;
     if (!next || typeof next !== 'object') return;
-    currentSettings = Object.assign({}, Planner.DEFAULT_SETTINGS, next);
+    var merged = Object.assign({}, Planner.DEFAULT_SETTINGS, next);
+    if (sameSettings(merged, currentSettings)) return;
+    currentSettings = merged;
     embeddedRefreshSeq++;
     if (studioUI) studioUI.updateState({ settings: currentSettings });
     if (executor.getState().state === 'idle') scheduleEmbeddedRefresh(150);

@@ -31,6 +31,82 @@ function makeSyntheticWaveform({ durationSec, sampleRate = 100, speechAmp = 0.25
   return samples;
 }
 
+// Asks page-bridge.js for the envelope of this waveform. turns is how often the bridge handed the
+// page a turn before it answered.
+async function requestEnvelope(samples, durationMs) {
+  const listeners = {};
+  let turns = 0;
+  const visibleBox = () => ({ width: 960, height: 100 });
+  const panel = { isConnected: true, getBoundingClientRect: visibleBox, closest: () => null };
+  const timeline = { isConnected: true, getBoundingClientRect: visibleBox, videoDurationMs: durationMs };
+  const waveform = { isConnected: true, getBoundingClientRect: visibleBox, audioWaveformData: samples, audioDurationMs: durationMs };
+
+  const doc = {
+    addEventListener(type, fn) {
+      (listeners[type] = listeners[type] || []).push(fn);
+    },
+    removeEventListener(type, fn) {
+      if (!listeners[type]) return;
+      listeners[type] = listeners[type].filter(f => f !== fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of (listeners[ev.type] || []).slice()) fn(ev);
+    },
+    querySelectorAll(sel) {
+      if (sel === 'ytve-ad-breaks-editor-options-panel') return [panel];
+      if (sel === 'ytve-timeline') return [timeline];
+      if (sel === 'ytve-audio-waveform') return [waveform];
+      return [];
+    },
+  };
+
+  const sandbox = {
+    window: {},
+    document: doc,
+    CustomEvent: function CustomEvent(type, init) {
+      this.type = type;
+      this.detail = init ? init.detail : null;
+    },
+    btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
+    setTimeout: (fn, ms) => {
+      turns++;
+      return setTimeout(fn, ms);
+    },
+    clearTimeout,
+    Float32Array,
+    Uint8Array,
+    Number,
+    Math,
+    JSON,
+    Array,
+    String,
+    isFinite,
+  };
+  sandbox.window = sandbox;
+
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'page-bridge.js'), 'utf8');
+  vm.runInNewContext(bridgeSrc, sandbox);
+
+  const response = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('bridge envelope timed out')), 3000);
+    doc.addEventListener('ytadopt-response-v2', (ev) => {
+      clearTimeout(timer);
+      resolve(JSON.parse(ev.detail));
+    });
+    doc.dispatchEvent(new sandbox.CustomEvent('ytadopt-request-v2', {
+      detail: JSON.stringify({
+        version: 2,
+        sessionId: 'test_s1',
+        requestId: 'req_1',
+        operation: 'envelope',
+        payload: { windowMs: 100, hopMs: 50 },
+      }),
+    }));
+  });
+
+  return { response, turns };
+}
+
 describe('audio-analysis', () => {
   it('stays immune to a single loud SFX spike that broke v1.4 global-peak thresholding', () => {
     const durationSec = 180;
@@ -147,7 +223,7 @@ describe('audio-analysis', () => {
     }
   });
 
-  it('round-trips chunked waveform envelopes through page-bridge.js and decodeRmsFromBase64', async () => {
+  it('round-trips waveform envelopes through page-bridge.js and decodeRmsFromBase64', async () => {
     const durationSec = 220;
     const durationMs = durationSec * 1000;
     const sampleRate = 64;
@@ -161,71 +237,7 @@ describe('audio-analysis', () => {
       ],
     });
 
-    const listeners = {};
-    const visibleBox = () => ({ width: 960, height: 100 });
-    const panel = { isConnected: true, getBoundingClientRect: visibleBox, closest: () => null };
-    const timeline = { isConnected: true, getBoundingClientRect: visibleBox, videoDurationMs: durationMs };
-    const waveform = { isConnected: true, getBoundingClientRect: visibleBox, audioWaveformData: samples, audioDurationMs: durationMs };
-
-    const doc = {
-      addEventListener(type, fn) {
-        (listeners[type] = listeners[type] || []).push(fn);
-      },
-      removeEventListener(type, fn) {
-        if (!listeners[type]) return;
-        listeners[type] = listeners[type].filter(f => f !== fn);
-      },
-      dispatchEvent(ev) {
-        for (const fn of (listeners[ev.type] || []).slice()) fn(ev);
-      },
-      querySelectorAll(sel) {
-        if (sel === 'ytve-ad-breaks-editor-options-panel') return [panel];
-        if (sel === 'ytve-timeline') return [timeline];
-        if (sel === 'ytve-audio-waveform') return [waveform];
-        return [];
-      },
-    };
-
-    const sandbox = {
-      window: {},
-      document: doc,
-      CustomEvent: function CustomEvent(type, init) {
-        this.type = type;
-        this.detail = init ? init.detail : null;
-      },
-      btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
-      setTimeout,
-      clearTimeout,
-      Float32Array,
-      Uint8Array,
-      Number,
-      Math,
-      JSON,
-      Array,
-      String,
-      isFinite,
-    };
-    sandbox.window = sandbox;
-
-    const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'page-bridge.js'), 'utf8');
-    vm.runInNewContext(bridgeSrc, sandbox);
-
-    const response = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('bridge envelope timed out')), 3000);
-      doc.addEventListener('ytadopt-response-v2', (ev) => {
-        clearTimeout(timer);
-        resolve(JSON.parse(ev.detail));
-      });
-      doc.dispatchEvent(new sandbox.CustomEvent('ytadopt-request-v2', {
-        detail: JSON.stringify({
-          version: 2,
-          sessionId: 'test_s1',
-          requestId: 'req_1',
-          operation: 'envelope',
-          payload: { windowMs: 100, hopMs: 50 },
-        }),
-      }));
-    });
+    const { response } = await requestEnvelope(samples, durationMs);
 
     assert.equal(response.success, true);
     assert.equal(response.data.length, 4400);
@@ -266,5 +278,31 @@ describe('audio-analysis', () => {
     assert.equal(analysis.runs.length, 2);
     assert.ok(Math.abs(analysis.runs[0].startMs - 40000) <= 150);
     assert.ok(Math.abs(analysis.runs[1].startMs - 205000) <= 150);
+  });
+
+  it('gives the page a turn every 40,000 steps, with the same envelope on either side of a split', async () => {
+    for (const [steps, expectedTurns] of [[39999, 0], [40000, 0], [40001, 1], [80001, 2]]) {
+      const durationMs = steps * 50;
+      const samples = makeSyntheticWaveform({ durationSec: durationMs / 1000, pauses: [{ start: 1999, end: 2001 }] });
+      const unsplit = Audio.encodeRmsToBase64(Audio.computeRmsEnvelope(samples, durationMs).rms);
+
+      const { response, turns } = await requestEnvelope(samples, durationMs);
+
+      assert.equal(turns, expectedTurns, `${steps} steps`);
+      assert.equal(response.data.length, steps);
+      assert.equal(response.data.maxRms, unsplit.maxRms);
+      assert.ok(response.data.b64 === unsplit.b64, `envelope differs at ${steps} steps`);
+    }
+  });
+
+  it('lets a waiting page task run before the envelope of a long video is done', async () => {
+    const durationMs = 40001 * 50;
+    const samples = makeSyntheticWaveform({ durationSec: durationMs / 1000 });
+    const order = [];
+    setTimeout(() => order.push('page task'), 0);
+
+    await requestEnvelope(samples, durationMs).then(() => order.push('envelope'));
+
+    assert.deepEqual(order, ['page task', 'envelope']);
   });
 });
