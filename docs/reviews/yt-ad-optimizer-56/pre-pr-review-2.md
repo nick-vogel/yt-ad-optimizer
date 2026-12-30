@@ -175,3 +175,19 @@
 
 ## Verdict
 **Not ready** — 2 proven breaks: **1 MEDIUM** (merge blocker: Finding 1, `page-bridge.js` attempt-count polling exceeds the 3.5 s deadline and `callBridge`'s 8 s timeout under background-tab clamping or main-thread lag) and **1 LOW** (follow-up: Finding 2, `resetEditorSession('navigation')` leaves `activePanelRef` set on reused panels). Fix Finding 1 before merging; Finding 2 can be fixed alongside it or deferred as a follow-up.
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `cac175a` | Red before, green after: a new test in `tests/audio-analysis.test.js` (hidden tab and busy page) and both tests in `repro/break-1`. A second new test fails when the limit of 36 looks is removed | 2 | fixed, proved by execution |
+| 2 (LOW) | none | Not fixed in this round | 0 | open |
+
+Full suite after the fix: 156 of 156 pass. The 2 added comment lines describe the new options of the test helper `requestEnvelope`.
+
+## Approach decisions
+
+- Finding 1: the bridge stops on real time (`MAX_WAIT_MS`), as `content.js:309` already does with its own deadline. The count of looks stays as a second limit for a clock that is set back.
+- Finding 1: each look checks for the waveform before the time. In a hidden tab with 1 second waits, a waveform that arrives at 3.6 seconds is still used at 4 seconds.
+- Finding 1, accepted result: in a hidden tab the bridge now stops after about 4 seconds. On the base it stopped after about 7, so a waveform that arrives between those two times in a hidden tab now gives the "still loading" message.
+- Finding 1: `requestEnvelope` in the tests now always has a clock that follows its waits, for the existing tests too. Their expected values did not change.
