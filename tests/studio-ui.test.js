@@ -181,7 +181,7 @@ describe('Studio bar number boxes', () => {
     const shadow = doc.body.querySelector('#midroll-mgr-studio-host').shadowRoot;
     const numberInputs = () => shadow.querySelectorAll('input[type=number]');
     const openCustomize = () => shadow.querySelector('button[data-tool=customize]').click();
-    return { ui, shadow, numberInputs, openCustomize, changes };
+    return { ui, doc, panel, shadow, numberInputs, openCustomize, changes };
   }
 
   function assertStepButtons(input) {
@@ -245,6 +245,18 @@ describe('Studio bar number boxes', () => {
       assert.ok(bar.shadow.querySelector('.btn-primary') === add, 'the button was replaced');
     });
   }
+
+  it('keeps a setting that changed under the user for the next bar, when updates come while there is none', () => {
+    const bar = mountBar({ strategy: 'interval', intervalSec: 60 });
+    const every = (shadow) => shadow.querySelector('.quick input');
+    every(bar.shadow).focus();
+    bar.ui.updateState({ settings: { intervalSec: 300 } });
+    assert.equal(every(bar.shadow).value, '60');
+    bar.ui.unmount();
+    bar.ui.updateState({ settings: { intervalSec: 300 } });
+    bar.ui.mount(bar.panel);
+    assert.equal(every(bar.doc.querySelector('#midroll-mgr-studio-host').shadowRoot).value, '300');
+  });
 
   it('draws the waveform again only for a new analysis', () => {
     const bar = mountBar({ strategy: 'interval' });

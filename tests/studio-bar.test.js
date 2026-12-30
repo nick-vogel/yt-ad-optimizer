@@ -279,6 +279,85 @@ describe('a page change while the bar is open', () => {
     });
   }
 
+  const pacing = (page) => page.shadow().querySelectorAll('#customize-drawer input[type=number]').at(-1);
+
+  async function typePacing() {
+    const page = await openEditor({ settings: INTERVALS });
+    page.click(page.tool('customize'));
+    type(page, pacing(page), '500');
+    await page.settle();
+    return page;
+  }
+
+  it('with nothing new keeps the same Add button while the user is in a Customize box', async () => {
+    const page = await typePacing();
+    const add = page.add();
+    await pageChange(page);
+    assert.ok(page.add() === add, 'the button was replaced');
+  });
+
+  it('with nothing new keeps the same Add button when the user goes to it from a Customize box', async () => {
+    const page = await typePacing();
+    const add = page.add();
+    add.focus();
+    await pageChange(page);
+    assert.ok(page.add() === add, 'the button was replaced');
+    assert.ok(page.hasFocus(add));
+  });
+
+  it('with nothing new keeps the same rows in the inspector while the user is in a bar box', async () => {
+    const page = await openInspect();
+    type(page, every(page), '120');
+    await page.settle();
+    const row = page.rows()[0];
+    await pageChange(page);
+    assert.ok(page.rows()[0] === row, 'the rows were replaced');
+  });
+
+  it('keeps focus on a Customize checkbox when the refused value beside it is put back', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    page.click(page.tool('customize'));
+    const ends = () => page.shadow().querySelector('#customize-drawer input[type=checkbox]');
+    type(page, pacing(page), '0');
+    await pageChange(page);
+    ends().focus();
+    await pageChange(page);
+    assert.equal(pacing(page).value, '50');
+    assert.ok(page.hasFocus(ends()));
+  });
+
+  it('shows a popup change to a box the user left while Studio had taken the bar off the page', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    every(page).focus();
+    page.storageChange(Object.assign({}, INTERVALS, { intervalSec: 300 }));
+    await page.settle();
+    const bar = host(page);
+    const parent = bar.parentNode;
+    page.tool('customize').focus();
+    bar.remove();
+    page.storageChange(Object.assign({}, INTERVALS, { intervalSec: 300 }));
+    parent.insertBefore(bar, page.doc.querySelector('ytve-timeline'));
+    await pageChange(page);
+    assert.ok(host(page) === bar);
+    assert.equal(every(page).value, '300');
+  });
+
+  it('closes Customize during a run only once the user leaves the box', async () => {
+    const page = await openEditor({ settings: INTERVALS });
+    page.click(page.tool('customize'));
+    pacing(page).focus();
+    page.send({ type: 'apply', config: { strategy: 'interval', intervalSec: 60, startSec: 60, avoidExisting: false, addEndpoints: false } });
+    for (let i = 0; i < 50 && !page.button('Pause'); i++) { await page.promises(); page.runTimers(); }
+    page.send({ type: 'pause' });
+    await page.settle();
+    assert.ok(page.button('Resume'), 'the run did not pause');
+    assert.ok(page.panelOpen(), 'the panel closed under the user');
+    page.button('Resume').focus();
+    page.storageChange(INTERVALS);
+    assert.ok(page.button('Resume'), 'the run did not stay paused');
+    assert.ok(!page.panelOpen(), 'the panel stayed open');
+  });
+
   it('drops the old list after a typed value, until the new plan arrives', async () => {
     const page = await openInspect();
     const release = page.hold('snapshot');
