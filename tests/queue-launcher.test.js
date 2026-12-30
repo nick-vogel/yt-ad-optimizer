@@ -617,26 +617,29 @@ describe('Guided Queue on a video page', () => {
   });
 });
 
-describe('Guided Queue pill buttons', () => {
-  function renderUI() {
-    const doc = createDocument();
-    const sandbox = {
-      document: doc,
-      window: null,
-      innerHeight: 900,
-      MidRollStudioUI: { detectStudioDarkTheme: () => true },
-    };
-    sandbox.window = sandbox;
-    sandbox.globalThis = sandbox;
-    runFiles(sandbox, ['lib/queue.js', 'lib/queue-ui.js']);
-    const calls = [];
-    const ui = sandbox.MidRollQueueUI.createQueueUI({
-      onDismiss: () => { calls.push('dismiss'); ui.hide(); },
-      onClear: () => calls.push('clear'),
-    });
-    return { ui, calls, pill: () => doc.getElementById(HOST_ID) };
-  }
+function renderUI() {
+  const doc = createDocument();
+  const studio = { dark: true };
+  const sandbox = {
+    document: doc,
+    window: null,
+    innerHeight: 900,
+    MidRollStudioUI: { detectStudioDarkTheme: () => studio.dark },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  runFiles(sandbox, ['lib/queue.js', 'lib/queue-ui.js']);
+  const calls = [];
+  const ui = sandbox.MidRollQueueUI.createQueueUI({
+    onDismiss: () => { calls.push('dismiss'); ui.hide(); },
+    onClear: () => calls.push('clear'),
+    onSkip: (reason) => calls.push('skip: ' + reason),
+    onStartFromList: (mode) => calls.push('start ' + mode),
+  });
+  return { ui, calls, doc, studio, pill: () => doc.getElementById(HOST_ID) };
+}
 
+describe('Guided Queue pill buttons', () => {
   const launcherStates = {
     'ready to start': { eligibleVisibleCount: 3, hasNextPage: true },
     'with a queue in progress': { eligibleVisibleCount: 3, hasActiveQueue: true, queuedEligible: 4 },
@@ -662,6 +665,163 @@ describe('Guided Queue pill buttons', () => {
     ui.renderContentListLauncher(launcherStates['with a queue in progress']);
     pillButtons(pill()).find((b) => b.textContent === 'Clear').click();
     assert.deepEqual(calls, ['clear']);
+  });
+});
+
+// The fake DOM has no focus and no held mouse press. Both need the same button to still be there,
+// which is what these tests check. Focus itself needs a real browser.
+describe('Guided Queue pill after a page change', () => {
+  const VIDEO_URL = 'https://studio.youtube.com/video/vid00001/monetization/ads';
+  const item = (id, status, title = 'Same title') => ({ videoId: id, title, durationSec: 900, status });
+  const queueOf = (...items) => ({
+    active: true, items, currentIndex: items.findIndex((it) => it.status === 'current'),
+  });
+  const buttonNamed = (pill, name) => pillButtons(pill).find((b) => b.textContent === name);
+  const text = (pill, cls) => pill.shadowRoot.querySelector(cls).textContent;
+  const shown = (pill) => [text(pill, '.q-title'), text(pill, '.q-sub'),
+    ...pillButtons(pill).map((b) => b.textContent + (b.disabled ? ' (off)' : ''))].join(' | ');
+
+  function assertSameButtons(pill, before) {
+    const after = pillButtons(pill);
+    assert.equal(after.length, before.length);
+    after.forEach((b, i) => assert.ok(b === before[i], b.textContent + ' was replaced'));
+  }
+
+  it('with nothing new keeps the same buttons on a video page', () => {
+    const page = loadContentScript({ url: VIDEO_URL, storedQueue: activeQueue() });
+    const before = pillButtons(page.pill());
+    assert.equal(before.length, 3);
+    page.studioMutation();
+    assertSameButtons(page.pill(), before);
+  });
+
+  it('with nothing new keeps the same buttons in the launcher', () => {
+    const page = loadContentScript({ storedQueue: activeQueue() });
+    page.send({ type: 'openQueueLauncher' });
+    const before = pillButtons(page.pill());
+    assert.equal(before.length, 5);
+    page.studioMutation();
+    assertSameButtons(page.pill(), before);
+  });
+
+  it('that changes only the second line keeps the buttons, and Skip gives the new reason', () => {
+    const { ui, calls, pill } = renderUI();
+    const queue = queueOf(item('vid00001', 'current'), item('vid00002', 'pending'));
+    ui.renderActiveQueueBar(queue, { editorOpen: false });
+    const before = pillButtons(pill());
+    const warns = () => pill().shadowRoot.querySelector('.q-sub').classList.contains('warn');
+    assert.match(text(pill(), '.q-sub'), /^Open Manage mid-rolls/);
+
+    ui.renderActiveQueueBar(queue, { editorOpen: true });
+    assert.match(text(pill(), '.q-sub'), /^Review slots/);
+    assertSameButtons(pill(), before);
+
+    ui.renderActiveQueueBar(queue, { editorOpen: true, ineligibleReason: 'Under 8 minutes' });
+    assert.equal(text(pill(), '.q-sub'), 'Under 8 minutes');
+    assert.equal(warns(), true);
+    assertSameButtons(pill(), before);
+    buttonNamed(pill(), 'Skip').click();
+
+    ui.renderActiveQueueBar(queue, { editorOpen: true });
+    assert.equal(warns(), false);
+    buttonNamed(pill(), 'Skip').click();
+    assert.deepEqual(calls, ['skip: Under 8 minutes', 'skip: Skipped by user']);
+  });
+
+  it('to another video replaces every button, even when the pill reads the same', () => {
+    const { ui, pill } = renderUI();
+    ui.renderActiveQueueBar(queueOf(item('vid00001', 'current'), item('vid00002', 'pending')));
+    const before = pillButtons(pill());
+    const read = shown(pill());
+    ui.renderActiveQueueBar(queueOf(item('vid00002', 'current'), item('vid00001', 'pending')));
+    assert.equal(shown(pill()), read);
+    pillButtons(pill()).forEach((b) => assert.ok(!before.includes(b), b.textContent + ' was kept'));
+  });
+
+  const current = item('vid00001', 'current');
+  const barChanges = {
+    'the title': [[current], [item('vid00001', 'current', 'New title')], /New title/],
+    'the position': [[current, item('vid00002', 'done')], [item('vid00002', 'done'), current], /Queue 2 of 2/],
+    'the number of videos': [
+      [current, item('vid00002', 'pending')],
+      [current, item('vid00002', 'pending'), item('vid00003', 'pending')], /Queue 1 of 3/],
+    'the last video left': [
+      [current, item('vid00002', 'pending')], [current, item('vid00002', 'done')], /Finish Queue/],
+  };
+  for (const [name, [from, to, expected]] of Object.entries(barChanges)) {
+    it('shows a change to ' + name, () => {
+      const { ui, pill } = renderUI();
+      ui.renderActiveQueueBar(queueOf(...from));
+      assert.doesNotMatch(shown(pill()), expected);
+      ui.renderActiveQueueBar(queueOf(...to));
+      assert.match(shown(pill()), expected);
+    });
+  }
+
+  const list = { selectedCount: 0, eligibleVisibleCount: 3, hasActiveQueue: false, queuedEligible: 0, hasNextPage: true, statusNote: '' };
+  const collecting = { collecting: true, pagesCollected: 2, queuedEligible: 5 };
+  const launcherChanges = [
+    [list, { selectedCount: 2 }, /2 selected/],
+    [list, { eligibleVisibleCount: 4 }, /4 eligible/],
+    [list, { hasActiveQueue: true }, /Clear/],
+    [list, { queuedEligible: 1 }, /1 ready/],
+    [{ ...list, eligibleVisibleCount: 0 }, { hasNextPage: false }, /Collect all pages \(off\)/],
+    [list, { statusNote: 'Added 1 eligible.' }, /Added 1 eligible\./],
+    [list, { collecting: true }, /Stop/],
+    [collecting, { pagesCollected: 3 }, /page 3/],
+    [collecting, { queuedEligible: 6 }, /6 eligible/],
+  ];
+  for (const [from, change, expected] of launcherChanges) {
+    it('shows a change to ' + Object.keys(change)[0] + (from.collecting ? ' while collecting' : '') + ' in the launcher', () => {
+      const { ui, pill } = renderUI();
+      ui.renderContentListLauncher(from);
+      assert.doesNotMatch(shown(pill()), expected);
+      ui.renderContentListLauncher({ ...from, ...change });
+      assert.match(shown(pill()), expected);
+    });
+  }
+
+  it('that ticks a row makes Start use the selected rows', () => {
+    const { ui, calls, pill } = renderUI();
+    ui.renderContentListLauncher(list);
+    buttonNamed(pill(), 'Start Page').click();
+    ui.renderContentListLauncher({ ...list, selectedCount: 1 });
+    buttonNamed(pill(), 'Start Selected').click();
+    assert.deepEqual(calls, ['start visible', 'start selected']);
+  });
+
+  const unchanged = {
+    'video page': (ui) => ui.renderActiveQueueBar(queueOf(current), { editorOpen: true }),
+    'Content list': (ui) => ui.renderContentListLauncher(list),
+  };
+  for (const [where, render] of Object.entries(unchanged)) {
+    it('draws a pill that Studio removed again on the ' + where, () => {
+      const { ui, pill } = renderUI();
+      render(ui);
+      const read = shown(pill());
+      pill().parentNode.removeChild(pill());
+      render(ui);
+      assert.equal(shown(pill()), read);
+    });
+
+    it('updates the theme with nothing else new on the ' + where, () => {
+      const { ui, studio, pill } = renderUI();
+      const light = () => pill().shadowRoot.children.at(-1).classList.contains('light');
+      render(ui);
+      assert.equal(light(), false);
+      studio.dark = false;
+      render(ui);
+      assert.equal(light(), true);
+    });
+  }
+
+  it('moves the pill off the timeline with nothing else new', () => {
+    const { ui, doc, pill } = renderUI();
+    unchanged['video page'](ui);
+    assert.equal(pill().style.top, 'auto');
+    doc.querySelector = (sel) => (sel === 'ytve-timeline' ? { getBoundingClientRect: () => ({ bottom: 850 }) } : null);
+    unchanged['video page'](ui);
+    assert.equal(pill().style.top, '12px');
   });
 });
 
