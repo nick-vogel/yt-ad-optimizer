@@ -797,6 +797,7 @@
   async function refreshEmbeddedSurface() {
     // After an update this can be the old script, which must not put its bar back.
     if (!ensureRuntimeAlive()) return;
+    if (executor.getState().state !== 'idle') return;
     var panel = findActivePanel();
     if (!panel) {
       if (studioUI) studioUI.unmount();
@@ -814,7 +815,7 @@
     var seq = ++embeddedRefreshSeq;
     var cfg = configFromSettings(currentSettings);
     var built = await buildCurrentPlanDetailed(cfg);
-    if (seq !== embeddedRefreshSeq) return;
+    if (seq !== embeddedRefreshSeq || executor.getState().state !== 'idle') return;
 
     waveformWait = built.needsWaveform ? { panel: panel, seq: seq, tried: !!built.unreadable } : null;
     lastSnapshot = built.snapshot || null;

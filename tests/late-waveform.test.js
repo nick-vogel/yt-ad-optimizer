@@ -133,7 +133,7 @@ async function openEditor({ settings = QUIET, durationMs = 0, waveform = null } 
     shadow,
     slowTimers: (ms) => { everyMs = ms; },
     studioMutation: () => observers.forEach((cb) => cb([])),
-    send: (msg) => onMessage(msg, {}, () => {}),
+    send: (msg) => new Promise((resolve) => { onMessage(msg, {}, resolve); }),
     add: () => shadow().querySelector('.btn-primary'),
     count: (operation) => asked.filter((op) => op === operation).length,
     hide: () => { panel.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }); },
@@ -315,6 +315,49 @@ describe('Quiet Breaks while the waveform is late', () => {
     assert.ok(page.sent.includes('done'));
     assert.match(page.add().textContent, PLAN);
   });
+
+  for (const [name, video, beforeTheRun, config, slots] of [
+    ['the waveform arrives for a Quiet Breaks run and for the waiting editor at once', VIDEO, async (page, startRun) => {
+      await page.wait(5500);
+      startRun();
+      await page.wait(450); // both look at the page again in 50 ms
+      page.deliver(VIDEO);
+      await page.wait(50);
+    }, { strategy: 'quiet', curve: 'aggressive', minGapSec: 75, minSilenceMs: 500, pacingMs: 50 }, 10],
+    ['an Intervals run starts just before the refresh does', VIDEO, async (page, startRun) => {
+      await page.wait(5900);
+      page.deliver(VIDEO);
+      await page.wait(100); // the page is asked now, and the refresh is due in 1 ms
+      startRun();
+    }, { strategy: 'interval', intervalSec: 300, startSec: 300, pacingMs: 50 }, 3],
+    ['an Intervals run starts while the plan of a long video is being made', LONG_VIDEO, async (page, startRun) => {
+      await page.wait(5900);
+      page.deliver(LONG_VIDEO);
+      await page.wait(100);
+      page.slowTimers(20);
+      await page.wait(20); // the page has read the first of 3 parts
+      startRun();
+    }, { strategy: 'interval', intervalSec: 1200, startSec: 1200, pacingMs: 50 }, 3],
+  ]) {
+    it('draws no plan during a run when ' + name, async () => {
+      const page = await openEditor({ durationMs: video.durationMs });
+      let before;
+      await beforeTheRun(page, () => {
+        before = { envelope: page.count('envelope'), geometry: page.count('geometry') };
+        page.send({ type: 'apply', config });
+      });
+      await page.wait(0);
+      const { runState } = await page.send({ type: 'pause' });
+      assert.equal(runState.state, 'paused');
+      await page.wait(5000);
+      assert.equal(page.count('geometry'), before.geometry, 'the timeline was drawn during the run');
+      assert.equal(page.count('envelope') - before.envelope, config.strategy === 'quiet' ? 1 : 0, 'a plan was made during the run');
+      page.send({ type: 'resume' });
+      await page.wait(20000);
+      assert.equal(page.panel.adBreaksRenderData.length, slots);
+      assert.ok(page.count('geometry') > before.geometry, 'the plan was not made after the run');
+    });
+  }
 
   it('stops asking when the strategy changes to one that needs no waveform', async () => {
     for (const strategy of ['interval', 'cleanup']) {
