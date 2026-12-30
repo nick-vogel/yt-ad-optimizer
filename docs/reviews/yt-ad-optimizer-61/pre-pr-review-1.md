@@ -25,6 +25,8 @@
 - Late-waveform polling uses the existing 1 s `urlTimer` and `callBridge('capabilities', {}, 2500)` rather than adding a new timer or refreshing the bar while waiting (`content.js:843-859`, `content.js:1005`).
 - Distinguishing a loaded-but-unreadable waveform from a missing waveform, missing duration, or hidden-tab timeout must use a structured flag from `page-bridge.js` (`{ unreadable: true }` on `computeEnvelopeChunked` failure), never string matching on error wording (honouring `yt-ad-optimizer#61` criterion 3).
 - `resetEditorSession` cancels both in-flight refreshes (`embeddedRefreshSeq++`) and pending scheduled refreshes (`clearTimeout(embeddedRefreshTimer)`), extending the approach recorded in `docs/reviews/yt-ad-optimizer-30/pre-pr-review-2.md`.
+- Every try sets `waveformWait.tried` again from the page's `unreadable` flag. It is never copied from the wait before it (finding 1, `8e4cc9f`).
+- A late-waveform test checks that the page was asked (`capabilities`) before it tests what stops the asking, as its sibling tests do (finding 2, `e5964e9`).
 
 ## Confirmed Issues
 
@@ -259,3 +261,17 @@ Tests added: 16 (`tests/late-waveform.test.js`) · green against `$BASE` (assert
 
 ## Verdict
 **Not ready** — 2 introduced **MEDIUM** blockers (Finding 1: `waveformWait.tried` permanently abandoning late-waveform planning after transient missing-data, hidden-tab chunk-timeout, or settings-change failures; Finding 2: 3 new guard tests in `tests/late-waveform.test.js` passing unchanged against `$BASE`) and 1 pre-existing, exposed **LOW** finding (Finding 3: `resetEditorSession` leaving `embeddedRefreshTimer` armed). Fix Findings 1 and 2 before opening the PR; Finding 3 can be fixed alongside them or deferred as a follow-up ticket.
+
+## Remediation — 2026-12-30
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `8e4cc9f` | red→green: `node --test docs/reviews/yt-ad-optimizer-61/repro/break-1-waveform-wait-tried-drops-late-plan.test.js` (3 of 3 pass), and 4 new tests in `tests/late-waveform.test.js` that fail on `76e7a0c` | 0 | fixed, proved by execution |
+| 2 (MEDIUM) | `e5964e9` | red→green: `tests/late-waveform.test.js` with `content.js` from `88073ec` now fails 20 of 20 | 0 | fixed, proved by execution |
+| 3 (LOW) | skipped | none | none | out of this pass, still open |
+
+After both fixes `node --test tests/*.test.js` passes 179 of 179, and `node --check` passes on every tracked `.js` file. The file has 20 tests where the finding 2 brief counts 16, because finding 1 added 4.
+
+The new catch around `waveformKey` and the `unreadable` flag were each removed in a copy of the repo. Both times 2 tests failed: `tries a loaded waveform that cannot be read once more, then stops until Studio changes` and `says why a waveform cannot be read when it arrives during the try, and does not try it again`.
+
+In `tests/late-waveform.test.js`, a timer of 0 ms now waits for the next slow tick when the test slows the timers, as the repro does. Without that the hidden-tab test could not run out of time.
