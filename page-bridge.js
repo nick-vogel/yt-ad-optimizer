@@ -357,8 +357,10 @@
     var windowMs = payload && payload.windowMs > 0 ? payload.windowMs : DEFAULT_WINDOW_MS;
     var hopMs = payload && payload.hopMs > 0 ? payload.hopMs : DEFAULT_HOP_MS;
     var attempts = 0;
-    var MAX_ATTEMPTS = 36; // 35 waits of 100 ms: 3.5 s while Studio hydrates waveform data
+    var MAX_ATTEMPTS = 36;
+    var MAX_WAIT_MS = 3500;
     var RETRY_MS = 100;
+    var startedAt = Date.now();
 
     function attempt() {
       var panel = findActivePanel();
@@ -368,7 +370,7 @@
       var durationMs = getScopedDurationMs(panel);
 
       if (!data || !data.length || !(durationMs > 0)) {
-        if (++attempts < MAX_ATTEMPTS) {
+        if (++attempts < MAX_ATTEMPTS && (Date.now() - startedAt) < MAX_WAIT_MS) {
           setTimeout(attempt, RETRY_MS);
           return;
         }
