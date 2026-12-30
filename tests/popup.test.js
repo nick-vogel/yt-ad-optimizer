@@ -13,13 +13,15 @@ const OWN_TAB = { tab: { id: 7 } };
 const OTHER_TAB = { tab: { id: 8 } };
 const PLAN = { ok: true, strategy: 'interval', additionsCount: 19, removalsCount: 0, existingCount: 0, skippedCount: 0, skippedDetail: '' };
 
-function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false }, logs = [], holdPreviews = false } = {}) {
+function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false }, logs = [], holdPreviews = false, answersPing = () => true } = {}) {
   const doc = createDom();
   const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
   parseInto(doc.body, html.slice(html.indexOf('<body'), html.indexOf('<script')));
   const timers = [];
   const saves = [];
   const previews = [];
+  const pings = [];
+  const loads = [];
   let onMessage = null;
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
@@ -35,11 +37,19 @@ function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false
         query: (_q, cb) => cb([{ id: 7, url: 'https://studio.youtube.com/video/abc12345/edit' }]),
         create() {},
         sendMessage: (_tabId, msg, cb) => {
-          if (msg.type === 'ping') cb({ alive: true });
-          else if (msg.type === 'checkReady') cb({ ready: true, reason: 'Ready', durationSec: 1200, runState, logs });
+          if (msg.type === 'ping') {
+            pings.push(msg);
+            const alive = answersPing(pings.length);
+            if (!alive) sandbox.chrome.runtime.lastError = { message: 'Receiving end does not exist.' };
+            cb(alive ? { alive } : undefined);
+            sandbox.chrome.runtime.lastError = null;
+          } else if (msg.type === 'checkReady') cb({ ready: true, reason: 'Ready', durationSec: 1200, runState, logs });
           else if (msg.type === 'getQueue') cb({ queue: null, summary: null, current: null });
           else if (msg.type === 'preview') { if (holdPreviews) previews.push(() => cb(PLAN)); else cb(PLAN); }
         },
+      },
+      scripting: {
+        executeScript: (injection) => new Promise((resolve) => { loads.push({ world: injection.world || 'ISOLATED', finish: resolve }); }),
       },
       storage: {
         sync: {
@@ -62,6 +72,9 @@ function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false
     el,
     saves,
     previews,
+    pings,
+    loads,
+    settle,
     receive: (msg, sender) => { onMessage(msg, sender); settle(); },
     type: (id, value) => { el(id).value = value; el(id).dispatchEvent(new Event('input')); settle(); },
     notice: () => (el('notice').hidden ? null : el('notice').textContent),
@@ -78,6 +91,42 @@ function finishRun(popup, sender) {
   popup.receive({ type: 'log', text: '=== Complete ===', level: 'info' }, sender);
   popup.receive({ type: 'done', runState: idle }, sender);
 }
+
+// Lets the promise callbacks run. The popup's own timers run only in settle().
+const afterPromises = () => new Promise((resolve) => setImmediate(resolve));
+
+describe('popup on a Studio tab that was open before the extension', () => {
+  it('checks for the scripts as soon as both have loaded', async () => {
+    let loaded = false;
+    const popup = openPopup({ answersPing: () => loaded });
+    const [isolated, main] = popup.loads;
+    assert.deepEqual(popup.loads.map((l) => l.world), ['ISOLATED', 'MAIN']);
+    assert.equal(popup.pings.length, 3);
+
+    isolated.finish([]);
+    await afterPromises();
+    assert.equal(popup.pings.length, 3);
+
+    loaded = true;
+    main.finish([]);
+    await afterPromises();
+    assert.equal(popup.pings.length, 4);
+    assert.equal(popup.el('status').textContent, 'Editor open');
+  });
+
+  it('still connects, without loading the scripts again, when the first check after loading fails', async () => {
+    const popup = openPopup({ answersPing: (nth) => nth === 5 });
+    popup.loads.forEach((l) => l.finish([]));
+    await afterPromises();
+    assert.equal(popup.pings.length, 4);
+    assert.equal(popup.el('status').textContent, 'Checking...');
+
+    popup.settle();
+    assert.equal(popup.pings.length, 5);
+    assert.equal(popup.el('status').textContent, 'Editor open');
+    assert.equal(popup.loads.length, 2);
+  });
+});
 
 describe('popup messages from Studio tabs', () => {
   it('follows its own tab and ignores another one', () => {
