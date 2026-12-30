@@ -286,6 +286,25 @@ describe('Quiet Breaks while the waveform is late', () => {
     assert.deepEqual([...page.shown].filter((text) => PLAN.test(text)), [expected]);
   });
 
+  it('drops a refresh that was due for the last video when Studio reuses the panel for another', async () => {
+    const own = await openEditor(OTHER_VIDEO);
+    await own.wait(2000);
+    const expected = own.add().textContent;
+    assert.match(expected, PLAN);
+
+    const page = await openEditor({ durationMs: VIDEO.durationMs });
+    await page.wait(5450);
+    page.studioMutation(); // its refresh is due in 630 ms
+    await page.wait(500);
+    page.location.href = 'https://studio.youtube.com/video/xyz98765/monetization/ads'; // noticed in 50 ms
+    page.deliver(VIDEO);
+    await page.wait(200);
+    page.deliver(OTHER_VIDEO);
+    await page.wait(5000);
+    assert.equal(page.add().textContent, expected);
+    assert.deepEqual([...page.shown].filter((text) => PLAN.test(text)), [expected]);
+  });
+
   it('does not say "Session reset" when the panel is reused while a plan is being made', async () => {
     const page = await openEditor({ durationMs: VIDEO.durationMs });
     await page.wait(1500);

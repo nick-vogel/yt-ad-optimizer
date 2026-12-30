@@ -911,6 +911,8 @@
     lastAnalysis = null;
     lastPlan = null;
     waveformWait = null;
+    clearTimeout(embeddedRefreshTimer);
+    embeddedRefreshTimer = null;
     embeddedRefreshSeq++; // a plan still being built is for the old session
     executor.resetJournal();
     clearPendingBridgeRequests();
