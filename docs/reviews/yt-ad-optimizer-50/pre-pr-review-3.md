@@ -337,3 +337,29 @@
 
 - **Merge blockers (MEDIUM):** Findings 1 and 2.
 - **Follow-up (LOW):** Finding 3.
+
+## Remediation — 2026-12-30
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `9765f7e` yt-ad-optimizer#50 pre-PR review 3 finding 1: a new panel width made the next page change replace every button | red→green: `node --test docs/reviews/yt-ad-optimizer-50/repro/r3-break-1-measure-panel-latches-needs-draw.test.js` (0/5 → 5/5), and 5 new tests in `tests/studio-bar.test.js`; `node --test tests/*.test.js` 183/183 | 0 | fixed |
+| 2 (MEDIUM) | `347d68f` yt-ad-optimizer#50 pre-PR review 3 finding 2: leaving a number box replaced the controls in the other region | red→green: `node --test docs/reviews/yt-ad-optimizer-50/repro/r3-break-2-blur-change-replaces-other-region.test.js` (0/3 → 3/3), and 4 new tests in `tests/studio-bar.test.js`; `node --test tests/*.test.js` 192/192 | 1, in the tests: a browser moves focus before it fires `change` | fixed |
+| 3 (LOW) | not worked | not run | n/a | deferred: below MEDIUM, outside this pass |
+
+One `pr-review-finder` agent verified findings 1 and 2. No rework was needed. All checks ran on the fake DOM, not in Chrome.
+
+Finding 2 also has 5 tests that were green before the fix. They guard the restore of a refused value in Start, the Cleanup gap, both Quiet Breaks boxes, and Every in a narrow bar, which the removed listener used to cover. Each of the 6 `markInputRegionStale()` calls, the `needsDraw` in `notifySettingsChanged()` and the Customize branch turned at least one test red when removed.
+
+This pass also closes finding 2 (LOW) of `pre-pr-review-1.md`, the same `measurePanel()` side effect: `repro/break-2-panel-width-spurious-redraw.test.js` passes 3/3.
+
+### Known regressions, deferred
+None introduced by `9765f7e` or `347d68f`.
+
+### Open, already on `f41c235`
+- Not rated, needs a decision: a value typed in a bar box still leaves `barStale` set after the plan for it has arrived. Type `120` in Every, wait for "Add 5 slots", move focus to Add, and the next unchanged page change replaces Add once. A click held at that moment is lost. Confirmed by execution on `f41c235` and `347d68f`. Not fixed, because the draw that sets the flag and `drawStaleRegions()` are both outside this brief.
+- LOW: when the bar crosses 780px while the user is in a number box, the quick controls show in the bar and in Customize until the user leaves the box and the page changes.
+- LOW: a number truncated to the value in use (`60.5` in Every at `60`) still drops the plan and redraws everything.
+- LOW: a refused value stays on screen until the next `updateState()`.
+
+### Approach decisions, as built
+- `measurePanel()` returns whether a redraw is needed and never sets `needsDraw`. Its callers decide.
+- A box that can refuse or clamp a value marks its own region with `markInputRegionStale()`, and `drawStaleRegions()` redraws it. Only a change to the plan settings redraws everything, through `notifySettingsChanged()`.
