@@ -750,6 +750,7 @@
 
   var embeddedRefreshSeq = 0;
   var embeddedRefreshTimer = null;
+  var waveformWait = null; // { panel, seq, tried } after a plan failed without a waveform or video length
 
   async function refreshOverlayOnly() {
     if (!timelineOverlay) return;
@@ -811,6 +812,7 @@
     var built = await buildCurrentPlanDetailed(cfg);
     if (seq !== embeddedRefreshSeq) return;
 
+    waveformWait = built.needsWaveform ? { panel: panel, seq: seq, tried: !!waveformWait && waveformWait.tried } : null;
     lastSnapshot = built.snapshot || null;
     lastAnalysis = built.analysis || null;
     lastPlan = built.plan || null;
@@ -833,6 +835,27 @@
     embeddedRefreshTimer = setTimeout(function () {
       refreshEmbeddedSurface().catch(function () {});
     }, delayMs || 250);
+  }
+
+  // Asks the page only whether the waveform and the video length are there, so nothing is drawn while
+  // one is missing. A hidden editor keeps its wait: Studio can show it again without adding or removing
+  // an element, and then nothing else would start the plan.
+  async function checkForWaveform() {
+    var wait = waveformWait;
+    function canRefresh() {
+      return wait && wait === waveformWait && wait.seq === embeddedRefreshSeq && executor.getState().state === 'idle';
+    }
+    if (!canRefresh() || !isVisible(wait.panel) || findActivePanel() !== wait.panel) return;
+    var res = await callBridge('capabilities', {}, 2500);
+    if (!canRefresh()) return;
+    if (!res.data || !res.data.waveformReady || !(res.data.durationMs > 0)) {
+      wait.tried = false;
+    } else if (wait.tried) {
+      waveformWait = null; // both were there for the last try too, so another would fail the same way
+    } else {
+      wait.tried = true;
+      scheduleEmbeddedRefresh(1);
+    }
   }
 
   // ─── Executor Wiring ─────────────────────────────────────────
@@ -882,6 +905,8 @@
     lastSnapshot = null;
     lastAnalysis = null;
     lastPlan = null;
+    waveformWait = null;
+    embeddedRefreshSeq++; // a plan still being built is for the old session
     executor.resetJournal();
     clearPendingBridgeRequests();
     if (timelineOverlay) timelineOverlay.hide(reason);
@@ -977,6 +1002,7 @@
       resetEditorSession('navigation');
       scheduleStatusBroadcast();
     }
+    checkForWaveform();
   }, 1000);
 
   function onVisibilityChange() {
@@ -1078,8 +1104,14 @@
     var analysis = null;
     if (strategy === 'quiet') {
       var envRes = await fetchEnvelope();
-      if (!envRes.ok) {
-        return { snapshot: snap, analysis: null, plan: { ok: false, strategy: strategy, reason: envRes.reason } };
+      // The length can arrive after the snapshot was read, while the envelope waits for it.
+      if (!envRes.ok || !(snap.durationMs > 0)) {
+        return {
+          snapshot: snap,
+          analysis: null,
+          needsWaveform: true,
+          plan: { ok: false, strategy: strategy, reason: envRes.reason || 'Video duration unavailable' },
+        };
       }
       analysis = analyzeCached(envRes.envelope, config.minSilenceMs || 500);
       if (!analysis.ok) {
