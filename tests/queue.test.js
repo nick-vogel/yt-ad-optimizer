@@ -72,6 +72,35 @@ describe('queue', () => {
     assert.equal(Queue.getCurrentItem(res.queue).videoId, 'vid00002');
     assert.equal(Queue.getQueueSummary(res.queue).remaining, 2);
   });
+
+  describe('on the page of a queued video', () => {
+    const three = () => Queue.createQueue(['vid00001', 'vid00002', 'vid00003'].map((videoId) => ({ videoId, title: videoId, durationSec: 600 })), 1000);
+    const statuses = (q) => q.items.map((it) => it.status);
+
+    it('makes that video the current one, and changes nothing when it already is', () => {
+      const q = three();
+      const synced = Queue.syncQueueToVideo(q, 'vid00002');
+      assert.deepEqual(statuses(synced), ['pending', 'current', 'pending']);
+      assert.equal(Queue.getCurrentItem(synced).videoId, 'vid00002');
+      assert.deepEqual(statuses(q), ['current', 'pending', 'pending'], 'the stored queue was changed in place');
+
+      assert.equal(Queue.syncQueueToVideo(synced, 'vid00002'), synced);
+      assert.equal(Queue.syncQueueToVideo(q, 'notqueued'), q);
+      const back = Queue.syncQueueToVideo(Queue.advanceQueue(q, 'done').queue, 'vid00001');
+      assert.equal(Queue.syncQueueToVideo(back, 'vid00001'), back);
+    });
+
+    it('counts a finished video the user went back to', () => {
+      let q = Queue.advanceQueue(three(), 'done').queue;
+      q = Queue.syncQueueToVideo(q, 'vid00001');
+      assert.deepEqual(statuses(q), ['done', 'pending', 'pending']);
+      const sum = Queue.getQueueSummary(q);
+      assert.equal(sum.currentNum, 1);
+      assert.equal(sum.eligible, 3);
+      assert.equal(Queue.advanceQueue(q, 'done').nextItem.videoId, 'vid00002');
+    });
+  });
+
   it('keeps the content list launcher closed until opened, closed once dismissed, and never persisted', () => {
     const gate = Queue.createLauncherGate();
     assert.equal(gate.isOpen(), false);

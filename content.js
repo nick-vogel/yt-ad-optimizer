@@ -219,6 +219,13 @@
     }
   }
 
+  // The queue with this page's video as the current one, whatever another tab stored.
+  function loadQueueForPage(cb) {
+    loadGuidedQueue(function (stored) {
+      cb(Queue.syncQueueToVideo(stored, Queue.extractVideoIdFromHref(location.href)), stored);
+    });
+  }
+
   function saveGuidedQueue(q, cb) {
     var store = localStorageArea();
     if (!store || !Queue) { if (cb) cb(); return; }
@@ -418,7 +425,7 @@
   }) : null;
 
   function advanceAndNavigate(outcome, reason) {
-    loadGuidedQueue(function (q) {
+    loadQueueForPage(function (q) {
       if (!q) {
         if (queueUI) queueUI.hide();
         return;
@@ -463,14 +470,12 @@
       return;
     }
 
-    loadGuidedQueue(function (q) {
+    loadQueueForPage(function (q, stored) {
       if (!q || !q.active) {
         queueUI.hide();
         return;
       }
-      var pageVideoId = Queue.extractVideoIdFromHref(location.href);
-      var synced = pageVideoId ? Queue.syncQueueToVideo(q, pageVideoId) : q;
-      if (synced !== q) saveGuidedQueue(synced);
+      if (q !== stored) saveGuidedQueue(q);
 
       var panel = findActivePanel();
       var ineligibleReason = null;
@@ -479,7 +484,7 @@
       } else if (lastSnapshot && lastSnapshot.durationMs > 0 && lastSnapshot.durationMs < Queue.MIN_MIDROLL_DURATION_SEC * 1000) {
         ineligibleReason = 'Under 8 minutes';
       }
-      queueUI.renderActiveQueueBar(synced, {
+      queueUI.renderActiveQueueBar(q, {
         editorOpen: !!panel,
         ineligibleReason: ineligibleReason,
       });
@@ -1223,7 +1228,7 @@
       return;
     }
     if (msg.type === 'getQueue') {
-      loadGuidedQueue(function (q) {
+      loadQueueForPage(function (q) {
         sendResponse({ queue: q, summary: q ? Queue.getQueueSummary(q) : null, current: q ? Queue.getCurrentItem(q) : null });
       });
       return true;

@@ -290,6 +290,7 @@ function loadContentScript({ url = CONTENT_LIST_URL, storedQueue = null, deferLo
 
   return {
     doc,
+    location: sandbox.location,
     writes,
     local,
     pendingGets,
@@ -417,6 +418,52 @@ describe('Guided Queue launcher on the Content list', () => {
     page.pendingGets.shift()();
 
     assert.equal(page.pill(), null, 'the late read put the closed launcher back');
+  });
+});
+
+describe('Guided Queue on a video page', () => {
+  const videoUrl = (id) => 'https://studio.youtube.com/video/' + id + '/monetization/ads';
+  const statuses = (page) => page.local[QUEUE_KEY].items.map((it) => it.title + '=' + it.status);
+
+  function threeVideos(currentIndex) {
+    const queue = activeQueue();
+    queue.items.push({ videoId: 'vid00003', title: 'Third', durationSec: 900, status: 'pending', skipReason: '' });
+    queue.items.forEach((it, i) => { it.status = i === currentIndex ? 'current' : 'pending'; });
+    queue.currentIndex = currentIndex;
+    return queue;
+  }
+
+  it('Next finishes the video on this page after another tab made its own video current', () => {
+    const page = loadContentScript({ url: videoUrl('vid00001'), storedQueue: threeVideos(0) });
+    page.local[QUEUE_KEY] = threeVideos(1); // the other tab redrew
+
+    pillButtons(page.pill()).find((b) => b.textContent === 'Next Video').click();
+
+    assert.deepEqual(statuses(page), ['First=done', 'Second=current', 'Third=pending']);
+    assert.equal(page.location.href, videoUrl('vid00002'));
+  });
+
+  it('tells the popup about the video on this page after another tab made its own video current', async () => {
+    const page = loadContentScript({ url: videoUrl('vid00001'), storedQueue: threeVideos(0) });
+    page.local[QUEUE_KEY] = threeVideos(1);
+    const res = await page.ask({ type: 'getQueue' });
+    assert.equal(res.current.title, 'First');
+    assert.equal(res.summary.currentNum, 1);
+  });
+
+  it('writes nothing on a redraw with nothing changed, and saves a video the user jumped to once', () => {
+    for (const id of ['vid00001', 'notqueued']) {
+      const page = loadContentScript({ url: videoUrl(id), storedQueue: threeVideos(0) });
+      page.studioMutation();
+      page.studioMutation();
+      assert.ok(page.pill());
+      assert.deepEqual(page.writes, [], id);
+    }
+
+    const page = loadContentScript({ url: videoUrl('vid00003'), storedQueue: threeVideos(0) });
+    page.studioMutation();
+    assert.deepEqual(page.writes, ['chrome.storage.local.set ' + QUEUE_KEY]);
+    assert.deepEqual(statuses(page), ['First=pending', 'Second=pending', 'Third=current']);
   });
 });
 
