@@ -15,6 +15,7 @@ const STORES = ['chrome', 'firefox'];
 
 // Every tracked file is on one of these two lists. A new file stops the build until it is.
 const SHIP = [
+  'LICENSE',
   'PRIVACY.md',
   'README.md',
   'content.js',

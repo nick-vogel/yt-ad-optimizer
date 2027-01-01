@@ -52,7 +52,7 @@ No data is collected or transmitted. See [PRIVACY.md](PRIVACY.md) for details.
 
 ## Support
 
-Mid-Roll Manager is free and open source. If it saves you time, you can optionally [support development here](https://buy.stripe.com/cNi8wObpJ6nmdud23N93y02).
+Mid-Roll Manager is free and open source under the [MIT License](LICENSE). If it saves you time, you can optionally [support development here](https://buy.stripe.com/cNi8wObpJ6nmdud23N93y02).
 
 ## Running Tests (Developers)
 
