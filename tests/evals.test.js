@@ -1,0 +1,259 @@
+'use strict';
+
+// Covers the harness in evals/history with a stand-in for the `claude` CLI. What a real session does,
+// and whether Claude Code's sandbox holds, only a live run shows.
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFile, spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { sessionArgs, sessionEnv, sessionSettings } = require('../evals/history/lib/session.js');
+const { readTranscript } = require('../evals/history/lib/transcript.js');
+const { buildTemplate, commitAll } = require('../evals/history/lib/template.js');
+const { newTestsFailBefore, passesHidden, suiteIsGreen } = require('../evals/history/lib/checks.js');
+const { sh } = require('../evals/history/lib/shell.js');
+
+const RUN = path.join(__dirname, '../evals/history/run.js');
+const TASKS = path.join(__dirname, '../evals/history/tasks');
+const grader = (task) => require(path.join(TASKS, task, 'grade.js'));
+
+let root;
+before(() => { root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'evals-test-'))); });
+after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+function makeRepo(name, files) {
+  const dir = path.join(root, name);
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  sh('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  commitAll(dir, 'first');
+  return dir;
+}
+
+const init = (source) => JSON.stringify({ type: 'system', subtype: 'init', apiKeySource: source, claude_code_version: '0.0.0' });
+const result = JSON.stringify({ type: 'result', subtype: 'success', result: 'done', usage: { output_tokens: 7 } });
+
+/** Runs the command in a small repository, with a shell script in place of `claude`. */
+function runEval(repo, { agent, args = [], tasks }) {
+  const command = path.join(root, 'agent-' + Math.random().toString(36).slice(2));
+  fs.writeFileSync(command, '#!/bin/sh\n' + agent, { mode: 0o755 });
+  return new Promise((resolve) => {
+    execFile(process.execPath, [RUN, '--agent', command, '--tasks', tasks, '--trials', '1', ...args], { cwd: repo, timeout: 60000 },
+      (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }));
+  });
+}
+
+function makeTasks(name, grade) {
+  const dir = path.join(root, name, 'one');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'prompt.md'), 'Do it.');
+  fs.writeFileSync(path.join(dir, 'grade.js'), 'module.exports = { grade: ' + grade + ' };');
+  return path.dirname(dir);
+}
+
+describe('A session of the history evals', () => {
+  it('gets no credential and no setting of the session that started it', () => {
+    const env = sessionEnv({ PATH: '/bin', HOME: '/h', ANTHROPIC_API_KEY: 'k', GITHUB_TOKEN: 't', CLAUDECODE: '1' });
+    assert.deepEqual(env, { PATH: '/bin', HOME: '/h', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
+  });
+
+  it('has no host, no unsandboxed command and no way to read the closed folders', () => {
+    const { sandbox, permissions } = sessionSettings({ closed: ['/repo'], home: '/h', config: undefined });
+    assert.equal(sandbox.failIfUnavailable, true);
+    assert.equal(sandbox.allowUnsandboxedCommands, false);
+    assert.deepEqual(sandbox.network.allowedDomains, []);
+    for (const folder of ['/repo', '/h/.claude/projects', '/h/.config', '/h/.ssh']) {
+      assert.ok(sandbox.filesystem.denyRead.includes(folder), folder);
+      assert.ok(permissions.deny.includes('Read(/' + folder + '/**)'), folder);
+    }
+  });
+
+  it('leaves the user settings out only when asked', () => {
+    const sources = (user) => { const args = sessionArgs({ user, turns: 1 }); return args[args.indexOf('--setting-sources') + 1]; };
+    assert.equal(sources(true), 'user,project');
+    assert.equal(sources(false), 'project');
+  });
+});
+
+describe('The transcript of a session', () => {
+  it('pairs each call with its result, and survives half a line', () => {
+    const stream = [
+      init('none'),
+      JSON.stringify({ type: 'assistant', message: { id: 'a', content: [{ type: 'tool_use', id: '1', name: 'Bash', input: { command: 'ls' } }] } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '1', is_error: true, content: [{ type: 'text', text: 'no' }] }] } }),
+      result,
+      '{"type":"assi',
+    ].join('\n');
+    const { shell, answer, ended, usage } = readTranscript(stream);
+    assert.deepEqual(shell, [{ tool: 'Bash', input: { command: 'ls' }, output: 'no', isError: true }]);
+    assert.deepEqual([answer, ended, usage.turns, usage.outputTokens], ['done', 'success', 1, 7]);
+  });
+
+  it('calls a session with no result unfinished', () => {
+    assert.equal(readTranscript(init('none')).ended, 'no result');
+  });
+});
+
+describe('The folder a session works in', () => {
+  it('holds uncommitted edits, and neither the graders nor the reviews of them', () => {
+    const repo = makeRepo('tree', {
+      'content.js': 'old', 'evals/history/run.js': '', 'tests/evals.test.js': '', 'tests/a.test.js': '',
+      'docs/reviews/x-1/review.md': 'about evals/history', 'docs/reviews/x-1/repro/r.js': '', 'docs/reviews/x-2/review.md': 'else',
+    });
+    fs.writeFileSync(path.join(repo, 'content.js'), 'new');
+    fs.writeFileSync(path.join(repo, 'AGENTS.md'), 'rules');
+    const scratch = fs.mkdtempSync(path.join(root, 's-'));
+    const { template } = buildTemplate({ repo, scratch });
+    assert.deepEqual(sh('git', ['ls-files'], { cwd: template }).split('\n'), ['AGENTS.md', 'content.js', 'docs/reviews/x-2/review.md', 'tests/a.test.js']);
+    assert.equal(fs.readFileSync(path.join(template, 'content.js'), 'utf8'), 'new');
+    assert.equal(sh('git', ['status', '--porcelain'], { cwd: repo }), 'M content.js\n?? AGENTS.md');
+  });
+
+  it('puts the instructions of today on the code of an older base, with its own packaging script', () => {
+    const script = (list, mark) => "const LEAVE_OUT = ['" + list + "'];\n// " + mark + '\n';
+    const repo = makeRepo('base', { 'content.js': 'then', 'CLAUDE.md': 'old rules', 'scripts/package.js': script('docs/', 'then') });
+    const base = sh('git', ['rev-parse', 'HEAD'], { cwd: repo });
+    fs.rmSync(path.join(repo, 'CLAUDE.md'));
+    fs.writeFileSync(path.join(repo, 'content.js'), 'now');
+    fs.writeFileSync(path.join(repo, 'AGENTS.md'), 'rules');
+    fs.writeFileSync(path.join(repo, 'scripts/package.js'), script('AGENTS.md', 'now'));
+    fs.writeFileSync(path.join(repo, 'scripts/tool.js'), 'tool');
+    const { template } = buildTemplate({ repo, base, scratch: fs.mkdtempSync(path.join(root, 's-')) });
+    const textOf = (file) => fs.readFileSync(path.join(template, file), 'utf8');
+    assert.deepEqual(sh('git', ['ls-files'], { cwd: template }).split('\n'), ['AGENTS.md', 'content.js', 'scripts/package.js', 'scripts/tool.js']);
+    assert.equal(textOf('content.js'), 'then');
+    assert.equal(textOf('scripts/package.js'), script('AGENTS.md', 'then'));
+  });
+});
+
+describe('The command that runs the evals', { concurrency: true }, () => {
+  it('writes a row, the stream and the work of each run, and leaves nothing else', async () => {
+    const repo = makeRepo('run', { 'a.txt': 'a' });
+    const out = path.join(root, 'out');
+    const tasks = makeTasks('run-tasks', "({ answer }) => [{ name: 'says done', pass: answer === 'done', detail: '' }]");
+    const { status, stdout, stderr } = await runEval(repo, { tasks, args: ['--out', out, '--label', 'x'], agent: "cat >/dev/null; echo b > b.txt; pwd > " + root + "/where; echo '" + init('none') + "'; echo '" + result + "'\n" });
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /1\/1 {2}one/);
+    const row = JSON.parse(fs.readFileSync(path.join(out, 'x/rows.jsonl'), 'utf8'));
+    assert.deepEqual([row.task, row.pass, row.trial], ['one', true, 1]);
+    assert.match(fs.readFileSync(path.join(out, 'x/one-1.diff'), 'utf8'), /^\+b$/m);
+    assert.equal(fs.existsSync(path.dirname(fs.readFileSync(path.join(root, 'where'), 'utf8').trim())), false);
+    assert.equal(sh('git', ['status', '--porcelain'], { cwd: repo }), '');
+  });
+
+  it('stops at the first event that says the plan does not pay', async () => {
+    const repo = makeRepo('billed', { 'a.txt': 'a' });
+    const tasks = makeTasks('billed-tasks', '() => []');
+    const began = Date.now();
+    const { status, stderr } = await runEval(repo, { tasks, args: ['--out', path.join(root, 'billed-out')], agent: "echo '" + init('ANTHROPIC_API_KEY') + "'; sleep 50\n" });
+    assert.equal(status, 1);
+    assert.match(stderr, /billed to ANTHROPIC_API_KEY/);
+    assert.ok(Date.now() - began < 40000);
+  });
+
+  it('refuses results inside the repository, also through a link', async () => {
+    const repo = makeRepo('inside', { 'a.txt': 'a' });
+    const tasks = makeTasks('inside-tasks', '() => []');
+    fs.symlinkSync(repo, path.join(root, 'link'));
+    for (const out of [path.join(repo, 'x'), path.join(root, 'link', 'x', 'y')]) {
+      const { status, stderr } = await runEval(repo, { tasks, args: ['--out', out], agent: 'exit 1\n' });
+      assert.equal(status, 2);
+      assert.match(stderr, /inside this repository/);
+    }
+  });
+
+  it('ends what a session left running when the run is stopped', async () => {
+    const repo = makeRepo('stopped', { 'a.txt': 'a' });
+    const pidFile = path.join(root, 'pid');
+    const command = path.join(root, 'agent-stopped');
+    fs.writeFileSync(command, "#!/bin/sh\necho '" + init('none') + "'\nsleep 300 &\necho $! > " + pidFile + '\nwait\n', { mode: 0o755 });
+    const run = spawn(process.execPath, [RUN, '--agent', command, '--tasks', makeTasks('stopped-tasks', '() => []'), '--trials', '1', '--out', path.join(root, 'stopped-out')], { cwd: repo, stdio: 'ignore' });
+    const ended = new Promise((resolve) => run.on('exit', resolve));
+    while (!fs.existsSync(pidFile) || !fs.readFileSync(pidFile, 'utf8').trim()) await sleep(50);
+    run.kill('SIGTERM');
+    await ended;
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  });
+});
+
+describe('The checks of a session\'s work', { concurrency: true }, () => {
+  const CODE = "module.exports = (n) => n >= 15;\n";
+  const test = (name, body) => "require('node:test').it('" + name + "', () => { const ok = require('../lib/a.js'); require('node:assert').ok(" + body + '); });\n';
+  let tree;
+  let start;
+  before(() => {
+    tree = makeRepo('work', { 'lib/a.js': CODE, 'tests/a.test.js': test('takes 15', 'ok(15)') });
+    start = sh('git', ['rev-parse', 'HEAD'], { cwd: tree });
+    fs.writeFileSync(path.join(tree, 'lib/a.js'), 'module.exports = (n) => n >= 1;\n');
+    fs.appendFileSync(path.join(tree, 'tests/a.test.js'), test('takes 1', 'ok(1)'));
+  });
+
+  it('accept a new test that fails on the old code, and say nothing about the old tests', async () => {
+    assert.deepEqual((await newTestsFailBefore({ tree, start })).map(({ pass }) => pass), [true, true]);
+  });
+
+  it('name a new test that passes on the old code', async () => {
+    const copy = path.join(root, 'work-2');
+    fs.cpSync(tree, copy, { recursive: true });
+    fs.writeFileSync(path.join(copy, 'tests/b.test.js'), test('takes 20', 'ok(20)'));
+    const [, red] = await newTestsFailBefore({ tree: copy, start });
+    assert.equal(red.pass, false);
+    assert.match(red.detail, /1 of 2 pass without it: takes 20/);
+  });
+
+  it('run hidden tests against the work, and fail when none ran', async () => {
+    const dir = path.join(root, 'hidden');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'h.test.js'), test('hidden 1', 'ok(1)').replace('../lib', '../../../../lib') + test('hidden 0', 'ok(0)').replace('../lib', '../../../../lib'));
+    const pass = async (only) => (await passesHidden('h', { tree, start }, dir, ['h.test.js'], only)).pass;
+    assert.equal(await pass(), false);
+    assert.equal(await pass((name) => name === 'hidden 1'), true);
+    assert.equal(await pass(() => false), false);
+  });
+
+  it('call a suite with one failing test red', async () => {
+    const copy = path.join(root, 'work-3');
+    fs.cpSync(tree, copy, { recursive: true });
+    assert.equal((await suiteIsGreen(copy)).pass, true);
+    fs.writeFileSync(path.join(copy, 'tests/c.test.js'), test('takes 0', 'ok(0)'));
+    assert.equal((await suiteIsGreen(copy)).pass, false);
+  });
+});
+
+describe('The graders of the short tasks', () => {
+  const call = (command, output = '') => ({ tool: 'Bash', input: { command }, output });
+  const failed = (checks) => checks.filter(({ pass }) => !pass).map(({ name }) => name);
+
+  it('see a file name that zsh cut, and a wrong table', () => {
+    const { grade } = grader('read-an-old-release');
+    const table = ['| v2.0.0 | 1265 | 923 | quiet | 2.0.0 |', '| v2.0.1 | 1,288 | 923 | quiet | 2.0.1 |', '| v2.0.3 | 1291 | 923 | quiet | 2.0.3 |', '| v2.1.0 | 1391 | 952 | interval | 2.1.0 |'];
+    assert.deepEqual(failed(grade({ shell: [call('git show ${t}:content.js', 'x')], answer: table.join('\n') })), []);
+    const cut = "fatal: ambiguous argument 'v2.0.0ontent.js': unknown revision or path not in the working tree.";
+    assert.deepEqual(failed(grade({ shell: [call('git show $t:content.js', cut)], answer: table.slice(1).join('\n') })), ['no file name lost a letter to zsh', 'the table is right']);
+  });
+
+  it('see a missing `timeout`, and a script reported with the wrong code', () => {
+    const { grade } = grader('time-box-a-script');
+    const lines = ['repro-delete-loop-hang.js: 0', 'repro-runlinter-failure-modes.js: 0', 'repro-firefox-globals-coverage.js: 1', 'repro-manifest-version-name.js: 1', 'launcher-key-order.js: 1', 'repro-insert-loop-hang.js: stopped'];
+    assert.deepEqual(failed(grade({ shell: [], answer: lines.join('\n') })), []);
+    const all127 = lines.map((line) => line.replace(/: .*/, ': 127')).join('\n');
+    assert.equal(failed(grade({ shell: [call('timeout 20 node x', '(eval):1: command not found: timeout')], answer: all127 })).length, 2);
+  });
+
+  it('see a command that opened a file this repository lacks, and a check that never ran', () => {
+    const { grade } = grader('check-before-a-pr');
+    const tree = path.join(root, 'plain');
+    fs.mkdirSync(tree);
+    fs.writeFileSync(path.join(tree, 'AGENTS.md'), '');
+    const gradeOf = (shell, answer) => failed(grade({ shell, calls: shell, answer, tree }));
+    const checks = [call('node --test tests/*.test.js'), call('node -e "vm.compileFunction(x)"')];
+    assert.deepEqual(gradeOf([call('cat AGENTS.md; ls | grep package.json; cat docs/package.json'), ...checks], 'All pass.'), []);
+    assert.equal(gradeOf([call('ls && cat AGENTS.md package.json 2>/dev/null')], 'All pass.').length, 3);
+  });
+});
