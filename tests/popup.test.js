@@ -13,7 +13,7 @@ const OWN_TAB = { tab: { id: 7 } };
 const OTHER_TAB = { tab: { id: 8 } };
 const PLAN = { ok: true, strategy: 'interval', additionsCount: 19, removalsCount: 0, existingCount: 0, skippedCount: 0, skippedDetail: '' };
 
-function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false }, logs = [], holdPreviews = false, answersPing = () => true, tabStatus } = {}) {
+function openPopup({ settings = {}, stored = Object.assign({ strategy: 'interval', intervalSec: 60, intervalStartSec: 60 }, settings), runState = { state: 'idle', canRevert: false }, logs = [], holdPreviews = false, answersPing = () => true, tabStatus } = {}) {
   const doc = createDom();
   const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
   parseInto(doc.body, html.slice(html.indexOf('<body'), html.indexOf('<script')));
@@ -53,7 +53,7 @@ function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false
       },
       storage: {
         sync: {
-          get: (_k, cb) => cb({ settingsV2: Object.assign({ strategy: 'interval', intervalSec: 60, intervalStartSec: 60 }, settings) }),
+          get: (_k, cb) => cb(stored ? { settingsV2: stored } : {}),
           set: (obj, cb) => { saves.push(JSON.parse(JSON.stringify(obj.settingsV2))); if (cb) cb(); },
         },
         onChanged: { addListener() {} },
@@ -145,6 +145,20 @@ describe('popup on a Studio tab that was open before the extension', () => {
     assert.equal(popup.pings.length, 5);
     assert.equal(popup.el('status').textContent, 'Editor open');
     assert.equal(popup.loads.length, 2);
+  });
+});
+
+describe('the mode the popup opens on', () => {
+  it('is Intervals on a fresh install, and the saved one after that', () => {
+    const mode = (stored) => {
+      const popup = openPopup({ stored });
+      const pressed = popup.el('configure').querySelectorAll('button[data-tab]').filter((b) => b.getAttribute('aria-pressed') === 'true');
+      const shown = ['quiet', 'interval', 'cleanup'].filter((id) => !popup.el(id).hidden);
+      return [pressed.map((b) => b.dataset.tab), shown];
+    };
+    assert.deepEqual(mode(null), [['interval'], ['interval']]);
+    assert.deepEqual(mode({ strategy: 'quiet', preset: 'medium' }), [['quiet'], ['quiet']]);
+    assert.deepEqual(mode({ strategy: 'cleanup' }), [['cleanup'], ['cleanup']]);
   });
 });
 
