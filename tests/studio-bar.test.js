@@ -225,6 +225,15 @@ describe('Add in the Studio bar', () => {
   });
 });
 
+describe('the mode the Studio bar opens on', () => {
+  it('is Intervals on a fresh install, and the saved one after that', async () => {
+    const mode = async (settings) => (await openEditor({ settings })).shadow().querySelector('.strategy select').value;
+    assert.equal(await mode(undefined), 'interval');
+    assert.equal(await mode({ strategy: 'quiet', preset: 'medium' }), 'quiet');
+    assert.equal(await mode({ strategy: 'cleanup' }), 'cleanup');
+  });
+});
+
 describe('a run with nothing to do', () => {
   it('still tells the popup that it ended, after saying why', async () => {
     const page = await openEditor({ settings: INTERVALS, slots: [36, 599000] });

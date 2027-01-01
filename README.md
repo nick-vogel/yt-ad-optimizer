@@ -23,8 +23,8 @@ Browser extension for planning, previewing, inserting, and cleaning up mid-roll 
 
 Open any video's mid-roll editor in YouTube Studio (**Monetization > Ads > Manage mid-rolls**, or inside the upload dialog). A Mid-Roll Manager bar appears directly above Studio's timeline, with proposed pins overlaid on the audio waveform at 1x zoom.
 
-- **Quiet Breaks** (default): Picks natural pauses using adaptive audio calibration. Choose a tapered curve (**Aggressive**, **Medium**, **Light**, or **Every 1m**) to snap each target within +/-15 seconds to the quietest interior pause, or enter a custom minimum gap under **Customize**.
-- **Intervals**: Places slots on a fixed schedule with a custom start time. Toggle **Avoid existing** off for dense placement before YouTube review, or on to skip positions near existing slots.
+- **Quiet Breaks**: Picks natural pauses using adaptive audio calibration. Choose a tapered curve (**Aggressive**, **Medium**, **Light**, or **Every 1m**) to snap each target within +/-15 seconds to the quietest interior pause, or enter a custom minimum gap under **Customize**.
+- **Intervals** (default): Places slots on a fixed schedule with a custom start time. Toggle **Avoid existing** off for dense placement before YouTube review, or on to skip positions near existing slots.
 - **Cleanup**: Choose **Remove flagged** to delete only slots YouTube flagged as unlikely to show ads, or **Spacing** to thin out manual slots closer than your minimum gap. Automatic slots and pending reviews are always protected.
 - **Inspect**: Click **Inspect** on the bar (or click any pin on the waveform) to open the 4-second zoomed waveform inspector, see why each break was chosen, seek Studio's playhead to it, or exclude individual slots before applying.
 - **Customize**: Set an optional **Sponsor skip** range (`mm:ss` to `mm:ss`, automatically padded with a 35-second buffer), toggle start/end slots, and adjust **Placement pacing (ms)** (default 50 ms; increase if your browser or connection is slow).
