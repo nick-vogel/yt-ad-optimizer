@@ -15,6 +15,7 @@ const STORES = ['chrome', 'firefox'];
 
 // Every tracked file is on one of these two lists. A new file stops the build until it is.
 const SHIP = [
+  'LICENSE',
   'PRIVACY.md',
   'README.md',
   'content.js',
@@ -49,12 +50,12 @@ const ACCEPTED_WARNINGS = [
   ...Array(7).fill('UNSAFE_VAR_ASSIGNMENT lib/studio-ui.js'),
 ];
 
-function checkFiles(files) {
+function checkFiles(files, ship = SHIP) {
   const leftOut = (file) => LEAVE_OUT.some((entry) => (entry.endsWith('/') ? file.startsWith(entry) : file === entry));
   return [
-    ...files.filter((file) => !SHIP.includes(file) && !leftOut(file))
+    ...files.filter((file) => !ship.includes(file) && !leftOut(file))
       .map((file) => file + ' is on neither list: add it to SHIP or LEAVE_OUT in scripts/package.js'),
-    ...SHIP.filter((file) => !files.includes(file)).map((file) => file + ' is on the SHIP list but not in the commit'),
+    ...ship.filter((file) => !files.includes(file)).map((file) => file + ' is on the SHIP list but not in the commit'),
   ];
 }
 
@@ -99,7 +100,10 @@ function build(dir, ref, lint = runLinter) {
   const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const commit = git('rev-parse', '--verify', '--end-of-options', ref + '^{commit}').trim();
 
-  const problems = checkFiles(git('ls-tree', '-r', '-z', '--name-only', commit).split('\0').filter(Boolean));
+  // Releases up to 2.0.5 came before the license. A commit that lost the file still stops the build.
+  const hadLicense = git('log', '-1', '--format=%H', commit, '--', 'LICENSE') !== '';
+  const ship = SHIP.filter((file) => file !== 'LICENSE' || hadLicense);
+  const problems = checkFiles(git('ls-tree', '-r', '-z', '--name-only', commit).split('\0').filter(Boolean), ship);
   if (problems.length) throw new Error(problems.join('\n'));
   const version = readVersion((file) => git('show', commit + ':' + file));
 
@@ -111,7 +115,7 @@ function build(dir, ref, lint = runLinter) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mid-roll-manager-'));
   try {
     const built = path.join(tmp, 'package.zip');
-    git('archive', '--format=zip', '-o', built, commit, ...SHIP);
+    git('archive', '--format=zip', '-o', built, commit, ...ship);
     const found = lintProblems(lint(built));
     if (found.length) throw new Error('the add-on linter found something new, so no zip was written:\n' + found.join('\n'));
     fs.mkdirSync(out, { recursive: true });
@@ -119,15 +123,15 @@ function build(dir, ref, lint = runLinter) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  return { version, commit, zips };
+  return { version, commit, zips, files: ship };
 }
 
 module.exports = { SHIP, LEAVE_OUT, ACCEPTED_WARNINGS, checkFiles, lintProblems, runLinter, build };
 
 if (require.main === module) {
   try {
-    const { version, commit, zips } = build(path.join(__dirname, '..'), process.argv[2] || 'HEAD');
-    console.log('Mid-Roll Manager ' + version + ', built from ' + commit + ' (' + SHIP.length + ' files, no new linter findings):');
+    const { version, commit, zips, files } = build(path.join(__dirname, '..'), process.argv[2] || 'HEAD');
+    console.log('Mid-Roll Manager ' + version + ', built from ' + commit + ' (' + files.length + ' files, no new linter findings):');
     for (const zip of zips) console.log('  ' + zip);
   } catch (error) {
     console.error(error.message);

@@ -148,6 +148,29 @@ describe('store package', () => {
     assert.equal(fs.existsSync(path.join(dir, 'dist')), false);
   });
 
+  it('builds a commit from before the license was added, without the license', () => {
+    const dir = makeRepo(tmp, 'before-license');
+    fs.rmSync(path.join(dir, 'LICENSE'));
+    fs.rmSync(path.join(dir, '.git'), { recursive: true });
+    git(dir, 'init', '-q');
+    commit(dir);
+    const old = git(dir, 'rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(dir, 'LICENSE'), 'added later\n');
+    commit(dir);
+    const { zips, files } = Package.build(dir, old, cleanLint);
+    const names = execFileSync('unzip', ['-Z1', zips[0]], { encoding: 'utf8' }).split('\n').filter((n) => n && !n.endsWith('/'));
+    assert.deepEqual(names.sort(), Package.SHIP.filter((f) => f !== 'LICENSE').sort());
+    assert.deepEqual([...files].sort(), names);
+  });
+
+  it('stops when the license was deleted', () => {
+    const dir = makeRepo(tmp, 'license-deleted');
+    fs.rmSync(path.join(dir, 'LICENSE'));
+    commit(dir);
+    assert.throws(() => Package.build(dir, 'HEAD', cleanLint), /LICENSE is on the SHIP list but not in the commit/);
+    assert.equal(fs.existsSync(path.join(dir, 'dist')), false);
+  });
+
   it('says why the linter did not run, and writes no zip', () => {
     const dir = makeRepo(tmp, 'linter-fails');
     withNpx(tmp, 'echo "no network" >&2; exit 1', () => assert.throws(() => Package.build(dir, 'HEAD'), /did not run.*no network/s));
