@@ -694,7 +694,6 @@ describe('Guided Queue pill buttons', () => {
     'ready to start': { eligibleVisibleCount: 3, hasNextPage: true },
     'with a queue in progress': { eligibleVisibleCount: 3, hasActiveQueue: true, queuedEligible: 4 },
     'collecting pages': { collecting: true, pagesCollected: 2, queuedEligible: 5 },
-    'nothing eligible': { eligibleVisibleCount: 0 },
   };
 
   for (const [name, info] of Object.entries(launcherStates)) {

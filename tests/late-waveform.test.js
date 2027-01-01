@@ -10,9 +10,10 @@ const { createDom, runFiles } = require('./helpers/fake-dom.js');
 
 const QUIET = { strategy: 'quiet', preset: 'aggressive' };
 const INTERVALS = { strategy: 'interval', intervalSec: 60, intervalStartSec: 60 };
-const VIDEO = { durationMs: 1200000, waveform: speech(1200) };
+const VIDEO = { durationMs: 600000, waveform: speech(600) };
+const TWENTY_MINUTES = { durationMs: 1200000, waveform: speech(1200) };
 const LONG_VIDEO = { durationMs: 4200000, waveform: speech(4200) }; // the page reads it in 3 parts
-const OTHER_VIDEO = { durationMs: 600000, waveform: speech(600) };
+const OTHER_VIDEO = { durationMs: 300000, waveform: speech(300) };
 
 // 10 samples a second, with 2 quiet seconds in every 30.
 function speech(seconds) {
@@ -322,7 +323,7 @@ describe('Quiet Breaks while the waveform is late', () => {
     const page = await openEditor({ durationMs: VIDEO.durationMs });
     await page.wait(6000);
     assert.ok(page.count('capabilities') > 0, 'nothing asked for the waveform');
-    page.send({ type: 'apply', config: { strategy: 'interval', intervalSec: 300, startSec: 300, pacingMs: 50 } });
+    page.send({ type: 'apply', config: { strategy: 'interval', intervalSec: 150, startSec: 150, pacingMs: 50 } });
     await page.wait(20);
     page.send({ type: 'pause' });
     const before = page.count('envelope');
@@ -337,11 +338,11 @@ describe('Quiet Breaks while the waveform is late', () => {
   });
 
   for (const [name, video, beforeTheRun, config, slots] of [
-    ['the waveform arrives for a Quiet Breaks run and for the waiting editor at once', VIDEO, async (page, startRun) => {
+    ['the waveform arrives for a Quiet Breaks run and for the waiting editor at once', TWENTY_MINUTES, async (page, startRun) => {
       await page.wait(5500);
       startRun();
       await page.wait(450); // both look at the page again in 50 ms
-      page.deliver(VIDEO);
+      page.deliver(TWENTY_MINUTES);
       await page.wait(50);
     }, { strategy: 'quiet', curve: 'aggressive', minGapSec: 75, minSilenceMs: 500, pacingMs: 50 }, 10],
     ['an Intervals run starts just before the refresh does', VIDEO, async (page, startRun) => {
@@ -349,7 +350,7 @@ describe('Quiet Breaks while the waveform is late', () => {
       page.deliver(VIDEO);
       await page.wait(100); // the page is asked now, and the refresh is due in 1 ms
       startRun();
-    }, { strategy: 'interval', intervalSec: 300, startSec: 300, pacingMs: 50 }, 3],
+    }, { strategy: 'interval', intervalSec: 150, startSec: 150, pacingMs: 50 }, 3],
     ['an Intervals run starts while the plan of a long video is being made', LONG_VIDEO, async (page, startRun) => {
       await page.wait(5900);
       page.deliver(LONG_VIDEO);
