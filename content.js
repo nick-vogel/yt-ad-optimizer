@@ -680,7 +680,11 @@
   async function fetchEnvelope() {
     var res = await callBridge('envelope', { windowMs: Audio.DEFAULT_WINDOW_MS, hopMs: Audio.DEFAULT_HOP_MS }, 8000);
     if (!res || !res.success || !res.data || !res.data.b64) {
-      return { ok: false, reason: (res && res.info) || 'Audio waveform unavailable' };
+      return {
+        ok: false,
+        reason: (res && res.info) || 'Audio waveform unavailable',
+        unreadable: !!(res && res.data && res.data.unreadable),
+      };
     }
     var d = res.data;
     if (cachedEnvelope && cachedEnvelope.key === d.key) {
@@ -721,12 +725,18 @@
     },
   }) : null;
 
+  var lastSettingsChangeAt = -Infinity;
+
   var studioUI = StudioUI ? StudioUI.createStudioUI({
     onSettingsChange: function (nextSettings) {
       currentSettings = Object.assign({}, currentSettings, nextSettings);
       embeddedRefreshSeq++; // a plan still being built is for the old settings
       persistSettingsSoon();
-      scheduleEmbeddedRefresh(120);
+      // A held arrow key or quick clicks wait, so they do not build a plan each. Not Date.now(), which can be
+      // set back, and not a wait of 0, which scheduleEmbeddedRefresh() turns into its 250 ms default.
+      var now = performance.now();
+      scheduleEmbeddedRefresh(now - lastSettingsChangeAt < 120 ? 120 : 1);
+      lastSettingsChangeAt = now;
     },
     onSelectionChange: function () {
       refreshOverlayOnly();
@@ -750,6 +760,7 @@
 
   var embeddedRefreshSeq = 0;
   var embeddedRefreshTimer = null;
+  var waveformWait = null; // { panel, seq, tried } after a plan failed without a waveform or video length
 
   async function refreshOverlayOnly() {
     if (!timelineOverlay) return;
@@ -792,6 +803,7 @@
   async function refreshEmbeddedSurface() {
     // After an update this can be the old script, which must not put its bar back.
     if (!ensureRuntimeAlive()) return;
+    if (executor.getState().state !== 'idle') return;
     var panel = findActivePanel();
     if (!panel) {
       if (studioUI) studioUI.unmount();
@@ -809,8 +821,9 @@
     var seq = ++embeddedRefreshSeq;
     var cfg = configFromSettings(currentSettings);
     var built = await buildCurrentPlanDetailed(cfg);
-    if (seq !== embeddedRefreshSeq) return;
+    if (seq !== embeddedRefreshSeq || executor.getState().state !== 'idle') return;
 
+    waveformWait = built.needsWaveform ? { panel: panel, seq: seq, tried: !!built.unreadable } : null;
     lastSnapshot = built.snapshot || null;
     lastAnalysis = built.analysis || null;
     lastPlan = built.plan || null;
@@ -833,6 +846,27 @@
     embeddedRefreshTimer = setTimeout(function () {
       refreshEmbeddedSurface().catch(function () {});
     }, delayMs || 250);
+  }
+
+  // Asks the page only whether the waveform and the video length are there, so nothing is drawn while
+  // one is missing. A hidden editor keeps its wait: Studio can show it again without adding or removing
+  // an element, and then nothing else would start the plan.
+  async function checkForWaveform() {
+    var wait = waveformWait;
+    function canRefresh() {
+      return wait && wait === waveformWait && wait.seq === embeddedRefreshSeq && executor.getState().state === 'idle';
+    }
+    if (!canRefresh() || !isVisible(wait.panel) || findActivePanel() !== wait.panel) return;
+    var res = await callBridge('capabilities', {}, 2500);
+    if (!canRefresh()) return;
+    if (!res.data || !res.data.waveformReady || !(res.data.durationMs > 0)) {
+      wait.tried = false;
+    } else if (wait.tried) {
+      waveformWait = null; // both were there for the last try too, so another would fail the same way
+    } else {
+      wait.tried = true;
+      scheduleEmbeddedRefresh(1);
+    }
   }
 
   // ─── Executor Wiring ─────────────────────────────────────────
@@ -882,6 +916,10 @@
     lastSnapshot = null;
     lastAnalysis = null;
     lastPlan = null;
+    waveformWait = null;
+    clearTimeout(embeddedRefreshTimer);
+    embeddedRefreshTimer = null;
+    embeddedRefreshSeq++; // a plan still being built is for the old session
     executor.resetJournal();
     clearPendingBridgeRequests();
     if (timelineOverlay) timelineOverlay.hide(reason);
@@ -940,12 +978,15 @@
     readinessDebounce = setTimeout(function () {
       if (!ensureRuntimeAlive()) return;
       var panel = findActivePanel();
-      if (panel !== activePanelRef) {
+      var isNewPanel = panel !== activePanelRef;
+      if (isNewPanel) {
         if (activePanelRef !== null) resetEditorSession('editor remounted');
         activePanelRef = panel;
       }
       if (panel) {
-        if (executor.getState().state === 'idle') scheduleEmbeddedRefresh(180);
+        // The page has just settled, so a new editor's first plan has nothing to wait for. Not 0, which
+        // scheduleEmbeddedRefresh() turns into its 250 ms default.
+        if (executor.getState().state === 'idle') scheduleEmbeddedRefresh(isNewPanel ? 1 : 180);
       } else {
         if (studioUI) studioUI.unmount();
         if (timelineOverlay) timelineOverlay.hide('no_panel');
@@ -974,6 +1015,7 @@
       resetEditorSession('navigation');
       scheduleStatusBroadcast();
     }
+    checkForWaveform();
   }, 1000);
 
   function onVisibilityChange() {
@@ -1075,8 +1117,15 @@
     var analysis = null;
     if (strategy === 'quiet') {
       var envRes = await fetchEnvelope();
-      if (!envRes.ok) {
-        return { snapshot: snap, analysis: null, plan: { ok: false, strategy: strategy, reason: envRes.reason } };
+      // The length can arrive after the snapshot was read, while the envelope waits for it.
+      if (!envRes.ok || !(snap.durationMs > 0)) {
+        return {
+          snapshot: snap,
+          analysis: null,
+          needsWaveform: true,
+          unreadable: !!envRes.unreadable,
+          plan: { ok: false, strategy: strategy, reason: envRes.reason || 'Video duration unavailable' },
+        };
       }
       analysis = analyzeCached(envRes.envelope, config.minSilenceMs || 500);
       if (!analysis.ok) {

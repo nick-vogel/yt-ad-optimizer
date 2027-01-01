@@ -78,15 +78,15 @@ describe('overlay-math', () => {
   it('locks to filmstrip bounds when available and hides when playhead is off-viewport', () => {
     const aligned = OverlayMath.computeOverlayMapping({
       waveform: { x: 159, y: 580, width: 825, height: 48 },
-      filmstrip: { x: 183, y: 530, width: 785, height: 40 },
+      filmstrip: { x: 190, y: 530, width: 760, height: 40 },
       videoDurationMs: 541333,
       playheadPositionMs: 0,
       playheadCenterX: 183,
       isZoomed: false,
     });
     assert.equal(aligned.aligned, true);
-    assert.equal(aligned.originX, 183);
-    assert.equal(aligned.waveform.width, 785);
+    assert.equal(aligned.originX, 190);
+    assert.equal(aligned.waveform.width, 760);
 
     const hidden = OverlayMath.computeOverlayMapping({
       waveform: { x: 159, y: 580, width: 825, height: 48 },

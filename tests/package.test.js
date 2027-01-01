@@ -24,8 +24,8 @@ function sha(file) {
 }
 
 // A small repository with every file that ships, one file that does not, and one commit.
-function makeRepo(parent, name) {
-  const dir = path.join(parent, name);
+function makeTemplate(parent) {
+  const dir = path.join(parent, 'template');
   for (const file of [...Package.SHIP, 'tests/a.test.js']) {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     fs.writeFileSync(path.join(dir, file), 'contents of ' + file + '\n');
@@ -35,6 +35,11 @@ function makeRepo(parent, name) {
   fs.writeFileSync(path.join(dir, 'content.js'), "try { v(); } catch (_) { return '3.1.0'; }\n");
   git(dir, 'init', '-q');
   commit(dir);
+}
+
+function makeRepo(parent, name) {
+  const dir = path.join(parent, name);
+  fs.cpSync(path.join(parent, 'template'), dir, { recursive: true });
   return dir;
 }
 
@@ -59,7 +64,10 @@ function commit(dir) {
 
 describe('store package', () => {
   let tmp;
-  before(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'package-test-')); });
+  before(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'package-test-'));
+    makeTemplate(tmp);
+  });
   after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
   it('has a decision for every file in this repository', { skip: !IN_GIT }, () => {
@@ -142,16 +150,17 @@ describe('store package', () => {
 
   it('says why the linter did not run, and writes no zip', () => {
     const dir = makeRepo(tmp, 'linter-fails');
+    withNpx(tmp, 'echo "no network" >&2; exit 1', () => assert.throws(() => Package.build(dir, 'HEAD'), /did not run.*no network/s));
+    assert.equal(fs.existsSync(path.join(dir, 'dist')), false);
+
     const cases = [
-      ['echo "no network" >&2; exit 1', /did not run.*no network/s],
       ['echo "failed on stdout"; exit 2', /did not run.*exit code 2.*failed on stdout/s],
       ['echo "npm warn old" >&2; kill -9 $$', /did not run.*SIGKILL/s],
       ['echo "{}"; exit 1', /did not run.*exit code 1/s],
       ['echo null', /did not run/],
     ];
     for (const [script, expected] of cases) {
-      withNpx(tmp, script, () => assert.throws(() => Package.build(dir, 'HEAD'), expected, script));
-      assert.equal(fs.existsSync(path.join(dir, 'dist')), false, script);
+      withNpx(tmp, script, () => assert.throws(() => Package.runLinter('x.zip'), expected, script));
     }
     withPath(path.join(tmp, 'no-such-folder'), () => assert.throws(() => Package.runLinter('x.zip'), /did not run.*ENOENT/s));
   });

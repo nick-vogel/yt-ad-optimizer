@@ -1,0 +1,52 @@
+# Pre-PR review: yt-ad-optimizer#61 Make the plan when the waveform arrives late (adversarial)
+
+**Branch:** `yt-ad-optimizer-61-late-waveform` vs `origin/main` (merge-base `88073ec59077ff58b86ade6990f03e6c7b8c7145`, `yt-ad-optimizer#51 Speed up quiet detection with the same result (#57)`)
+**Reviewed at:** HEAD `07a10e98c8ae38f4cbd22895ad293e0c21054843` (`yt-ad-optimizer#61 pre-PR review 3 closure`), clean working tree at start (0 uncommitted files, 0 untracked files before this review doc), 9 files total vs `origin/main` (+1495 / -6); re-check scope: 2 fix commits (`8d8afb009b033e3031fed1151e982a17e6e723b8`, `4b9e537b34996b06307303b4ca10d4537ee95492`), 2 files (`content.js`, `tests/late-waveform.test.js`, +67 / -2 across `2b4ff6b..4b9e537`)
+**Delta under review:** Re-check of `docs/reviews/yt-ad-optimizer-61/pre-pr-review-3.md` (added at `2b4ff6b16f84d2578a058c88608761a55496a090`, `yt-ad-optimizer#61 pre-PR review 3`; closure recorded at `07a10e98c8ae38f4cbd22895ad293e0c21054843`, `yt-ad-optimizer#61 pre-PR review 3 closure`), covering fix commits:
+- `8d8afb009b033e3031fed1151e982a17e6e723b8` (`yt-ad-optimizer#61 pre-PR review 3 finding 1: Keep the plan refresh out of a run`)
+- `4b9e537b34996b06307303b4ca10d4537ee95492` (`yt-ad-optimizer#61 pre-PR review 3 finding 2: Drop a due plan refresh when Studio opens another video`)
+
+**Reviewed against:** `docs/reviews/yt-ad-optimizer-61/pre-pr-review-3.md`, its preserved repros (`docs/reviews/yt-ad-optimizer-61/repro/break-refresh-during-run.test.js`, `docs/reviews/yt-ad-optimizer-61/repro/break-reset-session-stale-timer.test.js`), parent commits (`2b4ff6b16f84d2578a058c88608761a55496a090`, `8d8afb009b033e3031fed1151e982a17e6e723b8`), and `nick-vogel/yt-ad-optimizer#61`
+**Date:** 2026-12-30
+**Reviewer:** Gemini 4 Neon (high), adversarial pass (--recheck)
+
+## What was verified and how
+| Check | Method | Result |
+| --- | --- | --- |
+| Re-check surface and closure-table parity | `DOC_AT=$(git log --diff-filter=A --format=%H -1 -- docs/reviews/yt-ad-optimizer-61/pre-pr-review-3.md)` (`2b4ff6b`); `git log --reverse --format='%H %s' "$DOC_AT"..HEAD --grep "pre-PR review 3 finding"` | Exact match with `pre-pr-review-3.md` closure table: 2 fix commits (`8d8afb0`, `4b9e537`) plus `07a10e9` recording closure |
+| JavaScript syntax check on HEAD | `git ls-files -z '*.js' \| xargs -0 -r -n 1 -P 4 node --check` | Passed |
+| Full unit test suite on HEAD | `node --test tests/*.test.js` | Passed (183/183 tests across 34 suites, 0 failed, 0 skipped) |
+| Finding 1 preserved repro (`8d8afb0^` vs `HEAD`) | Ran `node --test docs/reviews/yt-ad-optimizer-61/repro/break-refresh-during-run.test.js` on `HEAD` and against `8d8afb0^:content.js` (`2b4ff6b`) in `mktemp -d` | **Closed** (3/3 fail on `8d8afb0^`, 3/3 pass on `HEAD`) |
+| Finding 1 added regression tests and mutant checks | Ran `HEAD:tests/late-waveform.test.js` against `8d8afb0^:content.js`, and mutated `HEAD:content.js` in `mktemp -d` by dropping the entry idle guard (`content.js:800`) and then the post-await idle guard (`content.js:818`) | **Closed** (all 3 new Finding 1 tests fail on `8d8afb0^` and pass on `HEAD`; dropping the entry guard fails 2/3 repros and 2/24 suite tests; dropping the post-await guard fails 1/3 repros and 1/24 suite tests) |
+| Finding 1 long-video Quiet Breaks trigger check | Executed probe in `mktemp -d` starting a Quiet Breaks `apply` on a 70-minute video while waiting for a late waveform, delivering the waveform 50 ms before `urlTimer`, pausing the run, and resuming to completion | **Closed** (0 `geometry` and 0 `envelope` requests during the paused run; post-run refresh draws the overlay once the run finishes) |
+| Finding 2 preserved repro (`4b9e537^` vs `HEAD`) | Ran `node --test docs/reviews/yt-ad-optimizer-61/repro/break-reset-session-stale-timer.test.js` on `HEAD` and against `4b9e537^:content.js` (`8d8afb0`) in `mktemp -d` | **Closed** (fails on `4b9e537^` with `['Add 10 slots', 'Add 6 slots']`; passes on `HEAD` with `['Add 6 slots']`) |
+| Finding 2 added regression test (`4b9e537^` vs `HEAD`) | Ran `HEAD:tests/late-waveform.test.js` against `4b9e537^:content.js` in `mktemp -d` | **Closed** (exact 1 new Finding 2 test fails on `4b9e537^` and passes on `HEAD`) |
+| Finding 2 full trigger matrix (preset click, popup storage sync, editor remount) | Executed differential probe in `mktemp -d` comparing `2b4ff6b:content.js` vs `HEAD:content.js` for preset click (`onSettingsChange`, 120 ms) and popup storage sync (`onStorageChanged`, 150 ms) armed before SPA navigation on a reused panel, plus panel remount | **Closed** (preset click leaks `['Add 5 slots', 'Add 3 slots']` on `2b4ff6b` vs `['Add 3 slots']` on `HEAD`; storage sync leaks `['Add 14 slots', 'Add 7 slots']` on `2b4ff6b` vs `['Add 7 slots']` on `HEAD`; remount transitions `Add 10 slots -> Add 6 slots` on both) |
+| Regression check on pre-fix tests and prior repro | Ran `2b4ff6b:tests/late-waveform.test.js` and `2b4ff6b:tests/studio-bar.test.js` against `HEAD:content.js` in `mktemp -d`, plus `docs/reviews/yt-ad-optimizer-61/repro/break-1-waveform-wait-tried-drops-late-plan.test.js` on `HEAD` | **No regressions** (39/39 pre-fix tests pass on `HEAD`; prior review 1 repro passes 3/3) |
+| Differential regression check (`2b4ff6b` vs `HEAD`) on direct callers | Executed differential harness in `mktemp -d` comparing `2b4ff6b:content.js` vs `HEAD:content.js` on immediate open, post-run refresh after `apply`, late waveform arrival, and settings changed via `storage.onChanged` during a paused run followed by `stop` | **No regressions** (identical button counts and slot counts on both sides: `Add 10 slots`, post-apply `1` slot / `Add 9 slots`, late arrival `Add 10 slots`, post-stop settings change `Add 9 slots`) |
+| Em-dash check on fix commits | `git diff 2b4ff6b..4b9e537 \| grep -n $'\xe2\x80\x94'` | Passed (0 hits) |
+
+**Overall:** Both Confirmed MEDIUM breaks from `docs/reviews/yt-ad-optimizer-61/pre-pr-review-3.md` are fully closed and proved by execution, with zero regressions against `2b4ff6b` (`8d8afb0^`) and `8d8afb0` (`4b9e537^`). Commit `8d8afb0` blocks `refreshEmbeddedSurface()` both on entry and after `await buildCurrentPlanDetailed(cfg)` whenever `executor.getState().state !== 'idle'`, and commit `4b9e537` cancels `embeddedRefreshTimer` inside `resetEditorSession()`. All 183 tests across 34 suites and all preserved repros pass on `HEAD`.
+
+## Prior-review closure
+
+From `docs/reviews/yt-ad-optimizer-61/pre-pr-review-3.md`: **2 of 2 Confirmed findings fully fixed**, **0 partially fixed**, **0 untouched**.
+
+| Prior finding | Severity | Fix commit | Re-check verdict |
+| --- | --- | --- | --- |
+| 1. Waveform-wait refresh runs or finishes during an active executor run | MEDIUM | `8d8afb0` (`yt-ad-optimizer#61 pre-PR review 3 finding 1: Keep the plan refresh out of a run`) | **Closed** - `refreshEmbeddedSurface()` checks `executor.getState().state !== 'idle'` on entry (`content.js:800`) and after `await buildCurrentPlanDetailed(cfg)` (`content.js:818`); preserved repro flips 3/3 fail (`8d8afb0^`) to 3/3 pass (`HEAD`), all 3 new regression tests fail on `8d8afb0^` and pass on `HEAD`, both mutant removals fail, and a long-video Quiet Breaks run refreshes only after completion |
+| 2. Navigation session reset leaves a queued refresh timer armed, showing the previous video's plan on a reused panel | MEDIUM | `4b9e537` (`yt-ad-optimizer#61 pre-PR review 3 finding 2: Drop a due plan refresh when Studio opens another video`) | **Closed** - `resetEditorSession()` cancels `embeddedRefreshTimer` and clears the handle (`content.js:914-915`); preserved repro flips fail (`4b9e537^`) to pass (`HEAD`), new regression test fails on `4b9e537^` and passes on `HEAD`, and preset-click and popup-storage-sync triggers before navigation no longer leak the old video's plan |
+
+## Confirmed Issues
+
+None.
+
+## Reviewed and Dismissed
+- held: Finding 1 (`8d8afb0`), entry and post-await idle guards in `refreshEmbeddedSurface()` (`content.js:800, 818`) - executed `repro/break-refresh-during-run.test.js` (3/3 fail on `8d8afb0^`, 3/3 pass on `HEAD`), single-guard mutant checks (each guard is load-bearing), and a 70-minute Quiet Breaks late-waveform run probe in `mktemp -d`.
+- held: Finding 2 (`4b9e537`), `clearTimeout(embeddedRefreshTimer); embeddedRefreshTimer = null;` in `resetEditorSession()` (`content.js:914-915`) - executed `repro/break-reset-session-stale-timer.test.js` (fails on `4b9e537^`, passes on `HEAD`) and differential probes in `mktemp -d` for preset click (`onSettingsChange`) and popup sync (`onStorageChanged`) armed before navigation on a reused panel.
+- held: regression check on direct callers of `refreshEmbeddedSurface()` and `resetEditorSession()` (`content.js:733, 862, 977, 983, 1009, 1056, 1267, 1284`) - executed 39/39 pre-fix tests from `2b4ff6b` (`tests/late-waveform.test.js` and `tests/studio-bar.test.js`) against `HEAD`, `repro/break-1-waveform-wait-tried-drops-late-plan.test.js` (3/3 pass), and differential `2b4ff6b` vs `HEAD` probes for immediate open, late arrival, post-run apply refresh, panel remount, and settings change during a paused run followed by `stop`.
+- cleared: `content.js:733` (`onSettingsChange` during a busy run) and `lib/studio-ui.js:441-489` (`renderBar`) - while `executor.getState().state !== 'idle'`, `renderBar()` replaces strategy/quick controls with Pause/Stop, and any setting change from the popup or an open drawer waits for the unconditional `scheduleEmbeddedRefresh(200)` at the end of `handleApply` (`content.js:1267`) or `handleRevert` (`content.js:1284`); `lib/executor.js:285, 424` always restore `state = 'idle'` in `finally`.
+- cleared: `content.js:1267` (`handleApply` scheduling `scheduleEmbeddedRefresh(200)` after `resetEditorSession('navigation')` stops an active run, noted under "Open, not fixed" in `pre-pr-review-3.md`) - pre-existing behavior present on merge-base `88073ec` and untouched by either `8d8afb0` or `4b9e537`; outside Finding 2's trigger and outside re-check scope.
+
+## Verdict
+**No proven break.** Both Confirmed MEDIUM blockers from `docs/reviews/yt-ad-optimizer-61/pre-pr-review-3.md` are closed and proved by execution, with zero regressions against their parent commits. The branch is ready to merge (the pre-existing active-run navigation refresh noted in `pre-pr-review-3.md` remains outside this branch and outside re-check scope).

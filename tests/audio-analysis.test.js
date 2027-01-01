@@ -31,15 +31,65 @@ function makeSyntheticWaveform({ durationSec, sampleRate = 100, speechAmp = 0.25
   return samples;
 }
 
+// CPU time, not clock time: a busy machine makes the clock run on while the code waits its turn.
+function cpuMs(fn) {
+  const before = process.cpuUsage();
+  fn();
+  const { user, system } = process.cpuUsage(before);
+  return (user + system) / 1000;
+}
+
+function referenceThresholds(db, globalThresholdDb, hopMs = 50, localWindowMs = 30000, minContrastDb = 12) {
+  const halfWin = Math.max(1, Math.round((localWindowMs / 2) / hopMs));
+  const n = db.length;
+  const out = new Float32Array(n);
+  const hist = new Int32Array(201);
+  const quantile = (total, p) => {
+    const target = Math.max(1, Math.ceil((p / 100) * total));
+    let acc = 0;
+    for (let b = 0; b < 201; b++) {
+      acc += hist[b];
+      if (acc >= target) return -100 + b * 0.5;
+    }
+    return 0;
+  };
+  for (let i = 0; i < n; i++) {
+    hist.fill(0);
+    const lo = Math.max(0, i - halfWin);
+    const hi = Math.min(n - 1, i + halfWin);
+    for (let j = lo; j <= hi; j++) {
+      const v = db[j] < -100 ? -100 : db[j] > 0 ? 0 : db[j];
+      hist[Math.round((v + 100) * 2)]++;
+    }
+    const count = hi - lo + 1;
+    const f = quantile(count, 10);
+    const s = quantile(count, 80);
+    if (s - f >= minContrastDb) {
+      const t = Math.min(f + 6, s - minContrastDb);
+      out[i] = t < -60 ? -60 : t > -18 ? -18 : t;
+    } else {
+      out[i] = globalThresholdDb;
+    }
+  }
+  return out;
+}
+
 // Asks page-bridge.js for the envelope of this waveform. turns is how often the bridge handed the
-// page a turn before it answered.
-async function requestEnvelope(samples, durationMs) {
+// page a turn before it answered, and waitedMs is the total time its waits took, which the test does
+// not sit through. waitTakes turns the wait the bridge asked for into the wait it got, and clock turns
+// the time waited into what the computer's clock says. The waveform is on the page once the bridge has
+// waited arrivesAtMs.
+async function requestEnvelope(samples, durationMs, arrivesAtMs = 0, { waitTakes = (ms) => ms, clock = (ms) => ms } = {}) {
   const listeners = {};
   let turns = 0;
+  let waitedMs = 0;
   const visibleBox = () => ({ width: 960, height: 100 });
   const panel = { isConnected: true, getBoundingClientRect: visibleBox, closest: () => null };
   const timeline = { isConnected: true, getBoundingClientRect: visibleBox, videoDurationMs: durationMs };
-  const waveform = { isConnected: true, getBoundingClientRect: visibleBox, audioWaveformData: samples, audioDurationMs: durationMs };
+  const waveform = {
+    isConnected: true, getBoundingClientRect: visibleBox, audioDurationMs: durationMs,
+    get audioWaveformData() { return waitedMs >= arrivesAtMs ? samples : null; },
+  };
 
   const doc = {
     addEventListener(type, fn) {
@@ -70,9 +120,10 @@ async function requestEnvelope(samples, durationMs) {
     btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
     setTimeout: (fn, ms) => {
       turns++;
-      return setTimeout(fn, ms);
+      return setTimeout(() => { waitedMs += waitTakes(ms); fn(); }, 0).unref();
     },
     clearTimeout,
+    Date: { now: () => clock(waitedMs) },
     Float32Array,
     Uint8Array,
     Number,
@@ -104,7 +155,7 @@ async function requestEnvelope(samples, durationMs) {
     }));
   });
 
-  return { response, turns };
+  return { response, turns, waitedMs };
 }
 
 describe('audio-analysis', () => {
@@ -156,7 +207,8 @@ describe('audio-analysis', () => {
     assert.equal(analysis.ok, true);
     assert.ok(analysis.runs.length >= 1);
     const cands = Audio.generateCandidatesForRun(analysis.runs[0], analysis, 120000);
-    assert.ok(cands.length >= 3);
+    assert.equal(cands.length, 3);
+    cands.slice(1).forEach((c, i) => assert.ok(c.timeMs - cands[i].timeMs >= 120000));
     // First candidate should be near the start of the opening silence, not the midpoint (180s)
     assert.ok(cands[0].timeMs < 5000, `expected opening candidate near start, got ${cands[0].timeMs}`);
   });
@@ -203,14 +255,48 @@ describe('audio-analysis', () => {
     const pauseStartHop = Math.floor(((11 * 3600 + 55 * 60) * 1000) / hopMs);
     for (let i = pauseStartHop; i < pauseStartHop + 40; i++) rms[i] = 0.008;
 
-    const t0 = Date.now();
-    const analysis = Audio.analyzeEnvelope({ rms, hopMs, windowMs: 100, durationMs }, { minSilenceMs: 1000 });
-    const elapsed = Date.now() - t0;
+    let analysis;
+    const analysisMs = cpuMs(() => { analysis = Audio.analyzeEnvelope({ rms, hopMs, windowMs: 100, durationMs }, { minSilenceMs: 1000 }); });
 
     assert.equal(analysis.ok, true);
     assert.equal(analysis.runs.length, 1);
     assert.ok(Math.abs(analysis.runs[0].startMs - (11 * 3600 + 55 * 60) * 1000) <= 100);
-    assert.ok(elapsed < 2000, `12h analysis took too long: ${elapsed}ms`);
+    // Measured against the slow way on the same machine, so there is no time limit to miss on a slow one.
+    const fullScanMs = 20 * cpuMs(() => referenceThresholds(analysis.db.subarray(0, n / 20), analysis.globalThresholdDb));
+    assert.ok(analysisMs < fullScanMs / 2, `the analysis took ${analysisMs} ms, a full scan at every hop about ${fullScanMs} ms`);
+  });
+
+  it('finds the same quiet parts as a full scan of the loudness levels at every hop', () => {
+    let seed = 51;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const envelopeOf = (length, levelAt) => ({ rms: Float32Array.from({ length }, (_, i) => levelAt(i)), hopMs: 50 });
+    const speech = (i) => (i % 400 < 60 ? 0.004 : 0.3) * (0.5 + random());
+
+    // The default window is 601 hops: the hop itself and 300 on each side.
+    const analyzed = {
+      'speech with pauses': envelopeOf(5000, speech),
+      'shorter than half a window': envelopeOf(250, speech),
+      'one hop short of a window': envelopeOf(600, speech),
+      'exactly one window': envelopeOf(601, speech),
+      'one hop past a window': envelopeOf(602, speech),
+      'any level from 0 to -100 dB': envelopeOf(5000, () => 10 ** (-5 * random())),
+      // 12 to 18 dB between speech and background: only there does the speech level set the threshold.
+      'soft speech over noise after a loud part': envelopeOf(5000, (i) => (i < 1000 ? 0.5 : i % 400 < 100 ? 0.017 : 0.1) * (0.5 + random())),
+      'long silence between speech': envelopeOf(5000, (i) => (i > 1000 && i < 4000 ? 0 : speech(i))),
+      'constant sound that drops once': envelopeOf(3000, (i) => (i < 1500 ? 0.3 : 0.001)),
+      'steady rise and fall': envelopeOf(4000, (i) => 10 ** (-5 * Math.abs(1 - i / 2000))),
+      'infinite samples': envelopeOf(3000, (i) => (i % 500 < 2 ? Infinity : i % 500 === 250 || i % 500 === 251 ? -Infinity : speech(i))),
+      'dense infinite samples': envelopeOf(3000, (i) => (i % 97 === 0 ? Infinity : speech(i))),
+    };
+    for (const [name, envelope] of Object.entries(analyzed)) {
+      const analysis = Audio.analyzeEnvelope(envelope);
+      assert.equal(analysis.ok, true, name);
+      assert.deepEqual(
+        analysis.thresholds,
+        referenceThresholds(analysis.db, analysis.globalThresholdDb, analysis.hopMs),
+        name
+      );
+    }
   });
 
   it('round-trips RMS envelopes through Uint16 base64 codec with negligible error', () => {
@@ -281,7 +367,7 @@ describe('audio-analysis', () => {
   });
 
   it('gives the page a turn every 40,000 steps, with the same envelope on either side of a split', async () => {
-    for (const [steps, expectedTurns] of [[39999, 0], [40000, 0], [40001, 1], [80001, 2]]) {
+    for (const [steps, expectedTurns] of [[40000, 0], [40001, 1], [80001, 2]]) {
       const durationMs = steps * 50;
       const samples = makeSyntheticWaveform({ durationSec: durationMs / 1000, pauses: [{ start: 1999, end: 2001 }] });
       const unsplit = Audio.encodeRmsToBase64(Audio.computeRmsEnvelope(samples, durationMs).rms);
@@ -295,14 +381,41 @@ describe('audio-analysis', () => {
     }
   });
 
-  it('lets a waiting page task run before the envelope of a long video is done', async () => {
-    const durationMs = 40001 * 50;
-    const samples = makeSyntheticWaveform({ durationSec: durationMs / 1000 });
-    const order = [];
-    setTimeout(() => order.push('page task'), 0);
+  it('answers within 100 ms of a late waveform arriving, and gives up after 3.5 seconds', async () => {
+    const samples = makeSyntheticWaveform({ durationSec: 60 });
+    for (const [arrivesAtMs, answeredAtMs] of [[0, 0], [50, 100], [350, 400], [3450, 3500]]) {
+      const { response, waitedMs } = await requestEnvelope(samples, 60000, arrivesAtMs);
+      assert.equal(response.success, true, `arrives at ${arrivesAtMs} ms`);
+      assert.equal(waitedMs, answeredAtMs, `arrives at ${arrivesAtMs} ms`);
+    }
 
-    await requestEnvelope(samples, durationMs).then(() => order.push('envelope'));
+    const { response, waitedMs } = await requestEnvelope(samples, 60000, Infinity);
+    assert.equal(response.success, false);
+    assert.match(response.info, /still loading/);
+    assert.equal(waitedMs, 3500);
+  });
 
-    assert.deepEqual(order, ['page task', 'envelope']);
+  it('gives up at the first look after 3.5 seconds when the browser makes each wait longer', async () => {
+    const samples = makeSyntheticWaveform({ durationSec: 60 });
+    const hiddenTab = { waitTakes: (ms) => Math.max(ms, 1000) };
+    const busyPage = { waitTakes: (ms) => ms + 150 };
+    for (const [timers, gaveUpAtMs] of [[hiddenTab, 4000], [busyPage, 3500]]) {
+      const { response, waitedMs } = await requestEnvelope(samples, 60000, Infinity, timers);
+      assert.equal(response.success, false);
+      assert.match(response.info, /still loading/);
+      assert.equal(waitedMs, gaveUpAtMs);
+    }
+
+    const { response, waitedMs } = await requestEnvelope(samples, 60000, 3600, hiddenTab);
+    assert.equal(response.success, true);
+    assert.equal(waitedMs, 4000);
+  });
+
+  it('still gives up when the clock of the computer is set back during the wait', async () => {
+    const samples = makeSyntheticWaveform({ durationSec: 60 });
+    const { response, waitedMs } = await requestEnvelope(samples, 60000, Infinity, { clock: (ms) => -ms });
+    assert.equal(response.success, false);
+    assert.match(response.info, /still loading/);
+    assert.equal(waitedMs, 3500);
   });
 });

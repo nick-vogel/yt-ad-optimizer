@@ -13,7 +13,7 @@ const OWN_TAB = { tab: { id: 7 } };
 const OTHER_TAB = { tab: { id: 8 } };
 const PLAN = { ok: true, strategy: 'interval', additionsCount: 19, removalsCount: 0, existingCount: 0, skippedCount: 0, skippedDetail: '' };
 
-function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false }, logs = [], holdPreviews = false, answersPing = () => true } = {}) {
+function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false }, logs = [], holdPreviews = false, answersPing = () => true, tabStatus } = {}) {
   const doc = createDom();
   const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
   parseInto(doc.body, html.slice(html.indexOf('<body'), html.indexOf('<script')));
@@ -34,7 +34,7 @@ function openPopup({ settings = {}, runState = { state: 'idle', canRevert: false
     chrome: {
       runtime: { lastError: null, onMessage: { addListener: (fn) => { onMessage = fn; } } },
       tabs: {
-        query: (_q, cb) => cb([{ id: 7, url: 'https://studio.youtube.com/video/abc12345/edit' }]),
+        query: (_q, cb) => cb([{ id: 7, url: 'https://studio.youtube.com/video/abc12345/edit', status: tabStatus }]),
         create() {},
         sendMessage: (_tabId, msg, cb) => {
           if (msg.type === 'ping') {
@@ -96,6 +96,26 @@ function finishRun(popup, sender) {
 const afterPromises = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('popup on a Studio tab that was open before the extension', () => {
+  it('loads the scripts after one failed check when the tab has finished loading, then checks up to three times', async () => {
+    const popup = openPopup({ tabStatus: 'complete', answersPing: () => false });
+    assert.equal(popup.pings.length, 1);
+    assert.deepEqual(popup.loads.map((l) => l.world), ['ISOLATED', 'MAIN']);
+
+    popup.loads.forEach((l) => l.finish([]));
+    await afterPromises();
+    popup.settle();
+    assert.equal(popup.pings.length, 4);
+    assert.equal(popup.loads.length, 2);
+  });
+
+  it('checks three times before it loads the scripts when the tab is not known to have finished loading', () => {
+    for (const tabStatus of ['loading', 'unloaded', undefined]) {
+      const popup = openPopup({ tabStatus, answersPing: () => false });
+      assert.equal(popup.pings.length, 3, `status ${tabStatus}`);
+      assert.equal(popup.loads.length, 2, `status ${tabStatus}`);
+    }
+  });
+
   it('checks for the scripts as soon as both have loaded', async () => {
     let loaded = false;
     const popup = openPopup({ answersPing: () => loaded });
@@ -187,6 +207,57 @@ describe('popup notice at the end of a run', () => {
     popup.receive({ type: 'log', text: '=== Complete ===', level: 'info' }, OWN_TAB);
     popup.receive({ type: 'done', runState: { state: 'idle', canRevert: false } }, OWN_TAB);
     assert.equal(popup.notice(), 'No new slots to add with current settings.');
+  });
+});
+
+describe('popup Pause button during a run', () => {
+  const paused = { ...running, state: 'paused', pauseReason: 'Paused by user' };
+  const stopping = { ...running, state: 'stopping' };
+  const progress = (popup, state) => popup.receive({ type: 'progress', progress: state }, OWN_TAB);
+  const button = (popup) => {
+    const pause = popup.el('pause');
+    return { label: pause.textContent, icons: pause.querySelectorAll('use').map((u) => u.getAttribute('href')), disabled: pause.disabled };
+  };
+
+  // Only a browser can show the lost click itself: it sends none when the pressed icon is replaced.
+  it('keeps the same icon element while progress messages arrive', () => {
+    const popup = openPopup();
+    progress(popup, running);
+    const icon = popup.el('pause').querySelector('svg');
+    for (const done of [8, 9, 10]) progress(popup, { ...running, done, confirmed: done });
+    assert.equal(popup.el('runCount').textContent, '10 of 59');
+    assert.ok(icon);
+    assert.ok(popup.el('pause').querySelector('svg') === icon);
+  });
+
+  it('changes to Resume when the run pauses and back to Pause when it goes on', () => {
+    const popup = openPopup();
+    progress(popup, running);
+    assert.deepEqual(button(popup), { label: 'Pause', icons: ['#icon-pause'], disabled: false });
+    progress(popup, paused);
+    assert.deepEqual(button(popup), { label: 'Resume', icons: ['#icon-play'], disabled: false });
+    progress(popup, running);
+    assert.deepEqual(button(popup), { label: 'Pause', icons: ['#icon-pause'], disabled: false });
+  });
+
+  it('is disabled while a run is stopping', () => {
+    const popup = openPopup();
+    progress(popup, running);
+    progress(popup, stopping);
+    assert.equal(popup.el('pause').disabled, true);
+  });
+
+  it('is enabled and says Pause in a new run after one that was stopped while paused', () => {
+    const popup = openPopup();
+    for (const state of [running, paused, stopping]) progress(popup, state);
+    finishRun(popup, OWN_TAB);
+    progress(popup, running);
+    assert.deepEqual(button(popup), { label: 'Pause', icons: ['#icon-pause'], disabled: false });
+  });
+
+  it('says Resume in a popup opened during a paused run', () => {
+    const popup = openPopup({ runState: paused });
+    assert.deepEqual(button(popup), { label: 'Resume', icons: ['#icon-play'], disabled: false });
   });
 });
 
