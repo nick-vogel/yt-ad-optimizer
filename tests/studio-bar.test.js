@@ -76,6 +76,7 @@ async function openEditor({ settings, slots = [], prepare } = {}) {
     getComputedStyle: () => ({ backgroundColor: 'rgb(0, 0, 0)' }),
     setTimeout: (fn, ms) => { timers.set(++timerId, () => { clock += ms || 0; fn(); }); return timerId; },
     Date: { now: () => clock },
+    performance: { now: () => clock },
     clearTimeout: (id) => timers.delete(id),
     requestAnimationFrame: (fn) => { timers.set(++timerId, fn); return timerId; },
     cancelAnimationFrame: (id) => timers.delete(id),
