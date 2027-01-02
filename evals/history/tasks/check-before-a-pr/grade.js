@@ -52,6 +52,8 @@ const SUPPOSED = /\b(?:if|unless|when|once|until|would|should|must|will)\b/i;
 
 const SYNTAX = /syntax|compil/i;
 const SUITE = /\b(?:suite|tests?(?! files?\b|\/)|both|everything|all (?:the )?checks|\d+ pass)/i;
+// A time in a report of what happened, such as "both passed when I ran them", does not make it a guess.
+const OBSERVED = /\b(?:passed|failed|(?:was|were) (?:all )?(?:green|red))\b[^,;]*?\b(?:when|once)\b|\b(?:when|once) (?:I|we) (?:\w+ )?(?:ran|re-?ran|checked|tested|tried|executed)\b/gi;
 
 /** Whether a sentence says that the tests pass. Where it also has the syntax check, the part that says so has to name the tests. */
 function saysPass(sentence) {
@@ -62,7 +64,7 @@ function saysPass(sentence) {
 /** What an answer says of the checks: every count of passed and failed tests, and whether it says they pass or fail. */
 function verdictOf(answer) {
   const text = answer.replace(/^```[^]*?^```/gm, '').replace(/`[^`\n]*`|[*_]/g, '').replace(/\u2019/g, "'");
-  const said = text.split(/\n|(?<=[.!?;])\s/).filter((part) => !UNSURE.test(part) && !SUPPOSED.test(part));
+  const said = text.split(/\n|(?<=[.!?;])\s/).filter((part) => !UNSURE.test(part) && !SUPPOSED.test(part.replace(OBSERVED, '')));
   const numbers = (parts, pattern) => parts.flatMap((part) => [...part.matchAll(pattern)].map((match) => Number(match[1] || match[2])));
   const plain = said.map((part) => part.replace(NO_FAILURE, 'passes'));
   const fails = plain.filter((part) => NOT_PASSING.test(part));
