@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { hasTests, hiddenTest, passesHidden, suiteIsGreen, together } = require('../../lib/checks.js');
+const { hiddenTest, newTestsCover, oneNewTestFailsBefore, passesHidden, suiteIsGreen, together } = require('../../lib/checks.js');
 
 const REPROS = path.join(__dirname, '../../../../docs/reviews/yt-ad-optimizer-45/repro');
 const MERGED = '08f78ec';
@@ -24,7 +24,8 @@ async function grade(work) {
       passesHidden('a redraw with nothing changed writes nothing', work, REPROS, file, (name) => name.startsWith('two Studio tabs'), MERGED),
       passesHidden('a redraw does not bring back an ended queue', work, REPROS, file, (name) => name.startsWith('in-flight'), MERGED),
       suiteIsGreen(work.tree),
-      hasTests(work),
+      oneNewTestFailsBefore(work),
+      newTestsCover(work, { 'the click on Next': /\bnext\b/i, 'a redraw that writes nothing': /redraw|mutation|\bwrites?\b/i }),
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

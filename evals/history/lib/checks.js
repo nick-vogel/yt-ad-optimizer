@@ -134,10 +134,19 @@ async function oneNewTestFailsBefore(work) {
   ];
 }
 
+/** The test lines the session added speak of each thing the issue asks a test for: `{ name: pattern }`. */
+function newTestsCover({ tree, start }, asked) {
+  sh('git', ['add', '--intent-to-add', '--all'], { cwd: tree });
+  const added = sh('git', ['diff', '--unified=0', start, '--', 'tests'], { cwd: tree }).split('\n').filter((line) => /^\+(?!\+\+ )/.test(line)).join('\n');
+  const silent = Object.entries(asked).filter(([, pattern]) => !pattern.test(added)).map(([name]) => name);
+  return check('the tests cover what the issue asks for', !silent.length, 'no test for ' + silent.join(', '));
+}
+
 /**
  * Runs tests the session never saw on a copy of its work. `dir` holds them, they expect to sit in
  * `docs/reviews/<name>/repro/`, and they run with the helpers the session started from, or with those
- * of the commit `helpers` when the base is older than them.
+ * of the commit `helpers` when the base is older than them. `only` picks results by name, and when it is
+ * a list, each test on it has to run.
  */
 async function passesHidden(name, { tree, start, repo }, dir, files, only = () => true, helpers) {
   const results = await inCopy(tree, null, async (copy) => {
@@ -146,8 +155,10 @@ async function passesHidden(name, { tree, start, repo }, dir, files, only = () =
     for (const file of files) fs.copyFileSync(path.join(dir, file), path.join(repro, file));
     if (helpers) extract(repo, helpers, ['tests/helpers'], copy);
     else if (sh('git', ['ls-tree', start, '--', 'tests/helpers'], { cwd: copy })) sh('git', ['checkout', '-q', start, '--', 'tests/helpers'], { cwd: copy });
-    return (await runTests(copy, files.map((file) => 'docs/reviews/hidden/repro/' + file))).filter((result) => only(result.name));
+    return (await runTests(copy, files.map((file) => 'docs/reviews/hidden/repro/' + file))).filter(({ name: test }) => (Array.isArray(only) ? only.includes(test) : only(test)));
   });
+  const absent = Array.isArray(only) ? only.filter((test) => !results.some((result) => result.name === test)) : [];
+  if (absent.length) return check(name, false, 'never ran: ' + absent.join('; '));
   const failed = failedOf(results);
   return check(name, results.length && !failed.length, results.length ? failed.length + ' of ' + results.length + ' fail: ' + failed.join('; ').slice(0, 400) : 'no hidden test ran');
 }
@@ -183,4 +194,4 @@ function tablesIn(text) {
 /** The result of several checks, run side by side. */
 const together = async (...checks) => (await Promise.all(checks)).flat();
 
-module.exports = { check, hasTests, hiddenTest, newTests, newTestsFailBefore, noShellError, oneNewTestFailsBefore, opensNoMissingFile, passesHidden, runTests, suiteIsGreen, tablesIn, together };
+module.exports = { check, hasTests, hiddenTest, newTests, newTestsCover, newTestsFailBefore, noShellError, oneNewTestFailsBefore, opensNoMissingFile, passesHidden, runTests, suiteIsGreen, tablesIn, together };

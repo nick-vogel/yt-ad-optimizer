@@ -13,7 +13,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { sessionArgs, sessionEnv, sessionSettings } = require('../evals/history/lib/session.js');
 const { readTranscript } = require('../evals/history/lib/transcript.js');
 const { buildTemplate, commitAll } = require('../evals/history/lib/template.js');
-const { newTestsFailBefore, oneNewTestFailsBefore, passesHidden, suiteIsGreen } = require('../evals/history/lib/checks.js');
+const { newTestsCover, newTestsFailBefore, oneNewTestFailsBefore, passesHidden, suiteIsGreen } = require('../evals/history/lib/checks.js');
 const { sh } = require('../evals/history/lib/shell.js');
 
 const RUN = path.join(__dirname, '../evals/history/run.js');
@@ -306,6 +306,16 @@ describe('The checks of a session\'s work', { concurrency: true }, () => {
     assert.deepEqual((await oneNewTestFailsBefore({ tree: copy, start })).map(({ pass }) => pass), [true, true]);
   });
 
+  it('do not take a renamed test for a new one that fails, or for one the issue asks for', async () => {
+    const copy = path.join(root, 'work-6');
+    fs.cpSync(tree, copy, { recursive: true });
+    const file = path.join(copy, 'tests/a.test.js');
+    fs.writeFileSync(file, sh('git', ['show', start + ':tests/a.test.js'], { cwd: copy }).replace(/it\('/, "it('still "));
+    assert.deepEqual((await oneNewTestFailsBefore({ tree: copy, start })).map(({ pass }) => pass), [true, false]);
+    assert.equal(newTestsCover({ tree: copy, start }, { one: /still/, zero: /takes 1\b/ }).detail, 'no test for zero');
+    assert.equal(newTestsCover({ tree, start }, { zero: /takes 1\b/ }).pass, true);
+  });
+
   it('run hidden tests against the work, and fail when none ran', async () => {
     const dir = path.join(root, 'hidden');
     fs.mkdirSync(dir);
@@ -314,6 +324,8 @@ describe('The checks of a session\'s work', { concurrency: true }, () => {
     assert.equal(await pass(), false);
     assert.equal(await pass((name) => name === 'hidden 1'), true);
     assert.equal(await pass(() => false), false);
+    assert.equal(await pass(['hidden 1']), true);
+    assert.equal(await pass(['hidden 1', 'hidden 2']), false);
   });
 
   it('call a suite with one failing test red', async () => {
