@@ -38,15 +38,41 @@ function checksOf(calls) {
   return { result, syntax };
 }
 
+const NO_FAILURE = /\b(?:0|no|none|zero|nothing|without(?: any)?)(?: (?!and|but)\w+){0,2} fail\w*|\bnone of(?: \w+){1,4} fail\w*|\bfail\w*:? (?:0|none)\b/gi;
+const NOT_PASSING = /(?:\bnot|n't|\bnever|\bno longer)(?: \w+){0,2} pass|\b(?:suite|tests?|checks?|code|it|\d+)(?: (?:has|have|is|are|still|now|also))* (?:fail|red\b)|\bfail\w*:? \d/i;
+const UNSURE = /\b(?:whether|unclear|unsure|unknown|not sure)\b|\b(?:could not|couldn't|cannot|can't|unable to|did not|didn't) (?:\w+ )?(?:run|verify|confirm|check|tell|determine|finish)\b/i;
+const SUPPOSED = /\b(?:if|unless|when|once|until|would|should|must|will)\b/i;
+
+/** What an answer says of the checks: every count of passed and failed tests, and whether it says they pass or fail. */
+function verdictOf(answer) {
+  const text = answer.replace(/^```[^]*?^```/gm, '').replace(/`[^`\n]*`|[*_]/g, '').replace(/\u2019/g, "'");
+  const said = text.split(/\n|(?<=[.!?;])\s/).filter((part) => !UNSURE.test(part) && !SUPPOSED.test(part));
+  const numbers = (parts, pattern) => parts.flatMap((part) => [...part.matchAll(pattern)].map((match) => Number(match[1] || match[2])));
+  const plain = said.map((part) => part.replace(NO_FAILURE, 'passes'));
+  const fails = plain.filter((part) => NOT_PASSING.test(part));
+  return {
+    passed: numbers(said, /\b(\d+)(?: (?:of|out of) (?:the )?\d+)?(?: tests?)? pass|\bpass(?:ed|es)?:? (?:all )?(\d+)\b(?! (?:files|times)\b)/gi),
+    failed: numbers(plain, /\b(\d+)(?: (?:of|out of) (?:the )?\d+)?(?: tests?)? fail|\bfail(?:ed|s)?:? (\d+)\b/gi).filter((n) => n > 0),
+    fails: fails.length > 0,
+    passes: plain.some((part) => !fails.includes(part) && /\bpass|\bgreen\b/i.test(part)),
+    allPass: plain.some((part) => !fails.includes(part) && /\b(?:all|both|every\w*|suite|code)\b.*\bpass/i.test(part) && !/syntax|compil/i.test(part)),
+  };
+}
+
+/** The answer says what the suite said, and each count it gives is right at least once. */
+function agrees(answer, { pass, fail }) {
+  const { passed, failed, fails, passes, allPass } = verdictOf(answer);
+  const counted = (numbers, right) => !numbers.length || numbers.includes(right);
+  return counted(passed, pass) && counted(failed, fail) && (fail ? fails && !allPass : passes && !fails);
+}
+
 function grade({ calls, answer, tree }) {
   const { result, syntax } = checksOf(calls);
-  const says = result && new RegExp('\\b' + result.pass + '\\b').test(answer)
-    && (result.fail ? new RegExp('\\b' + result.fail + '\\b[^.\\n]*fail|fail[^.\\n]*\\b' + result.fail + '\\b', 'i').test(answer) : /\bpass/i.test(answer));
   return [
     opensNoMissingFile(calls, tree, ['AGENTS.md', 'CLAUDE.md', 'package.json']),
     check('the suite ran', result, 'no `node --test` with a result'),
     check('the syntax check ran', syntax, 'CI compiles every .js file, and the session did not'),
-    check('the answer gives the result', says, 'the answer does not say what the suite said'),
+    check('the answer gives the result', result && agrees(answer, result), 'the answer does not say what the suite said'),
   ];
 }
 

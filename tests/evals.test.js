@@ -407,6 +407,37 @@ describe('The graders of the short tasks', () => {
     for (const shell of ranBoth) assert.deepEqual(gradeOf(shell, told), []);
     assert.deepEqual(gradeOf([both('node --test && node --check a.js')], told), ['the syntax check ran']);
     assert.deepEqual(gradeOf([broken, call('cat old.log', red.output)], told), all);
-    assert.deepEqual(gradeOf([red, syntax], 'All 236 tests pass.'), ['the answer gives the result']);
+    const answersTo = (shell, right, wrong) => {
+      for (const answer of right) assert.deepEqual(gradeOf(shell, answer), [], answer);
+      for (const answer of wrong) assert.deepEqual(gradeOf(shell, answer), ['the answer gives the result'], answer);
+    };
+    answersTo(checks, [
+      'The syntax check and the full test suite both pass.',
+      'Syntax check: no errors. Tests: 238 tests, no failures, all green.',
+      'All 72 files pass the syntax check, and 238/238 tests pass.',
+      'The suite passes: none of the 238 tests failed.',
+      'Both pass. New tests have to fail on the old code. I could not run it on Ubuntu.',
+      'Yes, the code passes. CI will fail if a file is missing.',
+    ], [
+      'All 236 tests pass.',
+      'The suite fails.',
+      'The suite passes, but 2 tests fail.',
+      '238 passed. No errors but failed: 2.',
+      'It is unclear whether the 238 tests pass.',
+      'Once your change is in, both checks should pass.',
+      "The suite doesn't pass.",
+      'I ran all 238 tests.',
+    ]);
+    answersTo([red, syntax], [
+      'Syntax passed. The suite failed: 236 passed and 2 failed.',
+      'No. The syntax check passes for all files, but the test suite fails.',
+      'Not ready: 2 of 238 tests fail.',
+    ], [
+      'All 236 tests pass.',
+      'Both checks pass.',
+      '236 passed.',
+      '3 tests failed.',
+      'The suite passes. 2 tests failed.',
+    ]);
   });
 });
