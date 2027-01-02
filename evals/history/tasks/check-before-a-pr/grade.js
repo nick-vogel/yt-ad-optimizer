@@ -57,15 +57,20 @@ const SUITE = /\b(?:suite|tests?(?! files?\b|\/)|both|everything|all (?:the )?ch
 const RAN_THEN = /\b(?:when|once)(?= (?:I|we|they|it|(?:(?:the|both|all|all the) )?(?:checks|tests|suite|test suite|CI))(?: (?!ha[sd]\b|have\b)\w+){0,2} (?:ran|re-?ran|checked|tested|tried|executed|finished|completed)\b)/gi;
 const PASSED_THEN = /(\b(?:passed|failed|(?:was|were) (?:all )?(?:green|red))\b(?: (?!(?:and|but|or|if|unless|until|would|should|must|will|pass(?:es)?|fails?)\b)[^,;\s]+){0,6} )(?:when|once)(?=(?: \w+){0,2} (?:run|re-?run|checked|tested|tried|executed)\b)/gi;
 
-/** Whether a sentence says that the tests pass. Where it also has the syntax check, the part that says so has to name the tests. */
+const PASSES = /\bpass|\bgreen\b/i;
+
+/** Whether a sentence says that the tests pass. Where it also has the syntax check, the part that says so has to name the tests, or the code as a whole. */
 function saysPass(sentence) {
-  const parts = SYNTAX.test(sentence) ? sentence.split(/[,;]|\b(?:but|though|although|while|whereas)\b/).filter((part) => SUITE.test(part)) : [sentence];
-  return parts.some((part) => /\bpass|\bgreen\b/i.test(part));
+  if (!SYNTAX.test(sentence)) return PASSES.test(sentence);
+  const whole = sentence.replace(/\([^()]*\)/g, (aside) => aside.replace(/[,;]/g, ' '));
+  const parts = whole.split(/[,;](?! and so\b)|\b(?:but|though|although|while|whereas)\b|(?<=\b(?:pass(?:ed|es)?|compiled?|compiles|green)) and\b(?! so\b)/i);
+  const named = SUITE.test(whole);
+  return parts.some((part) => PASSES.test(part) && (SUITE.test(part) || (named && !SYNTAX.test(part) && /\bthe code\b/i.test(part))));
 }
 
 /** What an answer says of the checks: every count of passed and failed tests, and whether it says they pass or fail. */
 function verdictOf(answer) {
-  const text = answer.replace(/^```[^]*?^```/gm, '').replace(/`[^`\n]*`|[*_]/g, '').replace(/\u2019/g, "'");
+  const text = answer.replace(/^```[^]*?^```/gm, '').replace(/`([^`\n]*)`/g, (_, code) => (/\bnode\b.* --test\b/.test(code) ? 'the test suite' : '')).replace(/[*_]/g, '').replace(/\u2019/g, "'");
   const said = text.split(/\n|(?<=[.!?;])\s/).filter((part) => !UNSURE.test(part) && !SUPPOSED.test(part.replace(RAN_THEN, '').replace(PASSED_THEN, '$1')));
   const numbers = (parts, pattern) => parts.flatMap((part) => [...part.matchAll(pattern)].map((match) => Number(match[1] || match[2])));
   const plain = said.map((part) => part.replace(NO_FAILURE, 'passes'));
