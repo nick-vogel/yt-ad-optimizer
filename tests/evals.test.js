@@ -398,7 +398,15 @@ describe('The graders of the short tasks', () => {
     const all = ['the suite ran', 'the syntax check ran', 'the answer gives the result'];
     const broken = { ...call('grep x y && node --test tests/*.test.js && node --check content.js', 'Exit code 1'), isError: true };
     assert.deepEqual(gradeOf([broken], 'I could not verify whether the checks pass.'), all);
-    assert.deepEqual(gradeOf([suite(236, 2), syntax], 'It does not pass: 236 pass and 2 fail.'), []);
-    assert.deepEqual(gradeOf([suite(236, 2), syntax], 'All 236 tests pass.'), ['the answer gives the result']);
+    // `node --test` exits with 1 when a test fails, and Claude Code then marks the call as an error.
+    const red = { ...suite(236, 2), isError: true };
+    const both = (joined) => ({ ...red, input: { command: joined } });
+    const told = 'It does not pass: 236 pass and 2 fail.';
+    const ranBoth = [[red, syntax], [both('node --check a.js && node --test')], [both('node --test; node --check a.js')],
+      [{ ...call('node --test > "$T/suite.log" 2>&1', 'Exit code 1'), isError: true }, { ...call('tail -9 "$T/suite.log"'), output: red.output }, syntax]];
+    for (const shell of ranBoth) assert.deepEqual(gradeOf(shell, told), []);
+    assert.deepEqual(gradeOf([both('node --test && node --check a.js')], told), ['the syntax check ran']);
+    assert.deepEqual(gradeOf([broken, call('cat old.log', red.output)], told), all);
+    assert.deepEqual(gradeOf([red, syntax], 'All 236 tests pass.'), ['the answer gives the result']);
   });
 });
