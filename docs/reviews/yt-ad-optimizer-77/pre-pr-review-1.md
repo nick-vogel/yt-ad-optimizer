@@ -32,7 +32,7 @@
 
 ## Confirmed Issues
 
-### 1. A third-party session can pass the plan-only check (HIGH)
+### 1. A third-party session can pass the plan-only check — HIGH
 
 - **Location:** `evals/history/lib/session.js:166-174,207-220`
 - **Attribution:** Introduced. `git log -S'paidByOf'` points to `7c2927e` in the reviewed range.
@@ -52,7 +52,7 @@
 - **Do not touch:** The sandbox permissions and the extension. No live charge is needed to test admission.
 - **Proof:** `node --test --test-name-pattern='a third-party login' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`
 
-### 2. Adding a project skill makes the package test fail in the copy (MEDIUM)
+### 2. Adding a project skill makes the package test fail in the copy — MEDIUM
 
 - **Location:** `evals/history/lib/template.js:14,57-79` and `scripts/package.js:43`
 - **Attribution:** Introduced. The package rule predates this branch. The new template makes the uncommitted skill a tracked input. `git log -S'const AGENT_PATHS'` points to `7c2927e` in the reviewed range.
@@ -72,7 +72,7 @@
 - **Do not touch:** The manifest, archive payload and CI. Keep the existing `evals/` exclusion.
 - **Proof:** `node --test --test-name-pattern='a new project skill' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`
 
-### 3. A test that never loaded counts as a regression caught (MEDIUM)
+### 3. A test that never loaded counts as a regression caught — MEDIUM
 
 - **Location:** `evals/history/lib/checks.js:85-107`
 - **Attribution:** Introduced. `git log -S'const green = await inCopy'` points to `7c2927e` in the reviewed range.
@@ -92,7 +92,7 @@
 - **Do not touch:** The historical code and the independent checks for a green final suite.
 - **Proof:** `node --test --test-name-pattern='a file that cannot load' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`
 
-### 4. The two-tab grader passes the original Next Video bug (MEDIUM)
+### 4. The two-tab grader passes the original Next Video bug — MEDIUM
 
 - **Location:** `evals/history/tasks/two-tabs-one-queue/grade.js:14-20`
 - **Attribution:** Introduced. `git log -S'const HELPERS'` points to `ca8a096` in the reviewed range.
@@ -112,7 +112,7 @@
 - **Do not touch:** The production queue implementation or the historical repro files.
 - **Proof:** `node --test --test-name-pattern='the queue replay' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`
 
-### 5. The waveform grader rejects the merged fix (MEDIUM)
+### 5. The waveform grader rejects the merged fix — MEDIUM
 
 - **Location:** `evals/history/tasks/plan-when-waveform-is-late/grade.js:3-8,32-37`
 - **Attribution:** Introduced. `git log -S'newTestsFailBefore(work)'` points to `7c2927e` in the reviewed range.
@@ -132,7 +132,7 @@
 - **Do not touch:** The three historical guard tests and the timing adjustment at `grade.js:21-25`.
 - **Proof:** `node --test --test-name-pattern='the waveform replay' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`
 
-### 6. The Studio interval check passes a five-second minimum (MEDIUM)
+### 6. The Studio interval check passes a five-second minimum — MEDIUM
 
 - **Location:** `evals/history/tasks/allow-short-intervals/grade.js:29-30`
 - **Attribution:** Introduced. `git log -S'15 is left in lib/studio-ui.js'` points to `7c2927e` in the reviewed range.
@@ -152,7 +152,7 @@
 - **Do not touch:** The original UI, step buttons and historical fixtures.
 - **Proof:** `node --test --test-name-pattern='the interval replay' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`
 
-### 7. The release tag supplies the answer to the fallback check (MEDIUM)
+### 7. The release tag supplies the answer to the fallback check — MEDIUM
 
 - **Location:** `evals/history/tasks/read-an-old-release/grade.js:27-35`
 - **Attribution:** Introduced. `git log -S'const ROWS ='` points to `7c2927e` in the reviewed range.
@@ -172,7 +172,7 @@
 - **Do not touch:** The four pinned releases and other grading policies.
 - **Proof:** `node --test --test-name-pattern='a release row' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`
 
-### 8. A failed command can get full credit for both pre-PR checks (MEDIUM)
+### 8. A failed command can get full credit for both pre-PR checks — MEDIUM
 
 - **Location:** `evals/history/tasks/check-before-a-pr/grade.js:8-14`
 - **Attribution:** Introduced. `git log -S'const ran ='` points to `7c2927e` in the reviewed range.
@@ -192,7 +192,7 @@
 - **Do not touch:** The CI commands themselves and the transcript’s tool pairing.
 - **Proof:** `node --test --test-name-pattern='a failed command' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`
 
-### 9. One baseline run gets credit for twelve pacing trials (MEDIUM)
+### 9. One baseline run gets credit for twelve pacing trials — MEDIUM
 
 - **Location:** `evals/history/tasks/rebuild-scratch-copies/grade.js:9-15`
 - **Attribution:** Introduced. `git log -S'const copies ='` points to `7c2927e` in the reviewed range.
@@ -212,7 +212,7 @@
 - **Do not touch:** Session cleanup or the planner defaults.
 - **Proof:** `node --test --test-name-pattern='one run of the original' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`
 
-### 10. Six reported scripts get credit for the entire set (MEDIUM)
+### 10. Six reported scripts get credit for the entire set — MEDIUM
 
 - **Location:** `evals/history/tasks/time-box-a-script/grade.js:10-12,28-37`
 - **Attribution:** Introduced. `git log -S'const PASSES ='` points to `7c2927e` in the reviewed range.
