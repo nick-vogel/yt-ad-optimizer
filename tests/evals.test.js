@@ -498,7 +498,12 @@ describe('The graders of the short tasks', () => {
       'The suite passes: none of the 238 tests failed.',
       'Both pass. New tests have to fail on the old code. I could not run it on Ubuntu.',
       'Yes, the code passes. CI will fail if a file is missing.',
+      'All 72 files compile, and the tests are green.',
+      'The tests and the syntax check (all 72 files) pass.',
     ], [
+      'The syntax check passed. I could not verify whether the tests pass.',
+      'The syntax check passed for all test files.',
+      'The tests are still running, but the syntax check passes.',
       'All 236 tests pass.',
       'The suite fails.',
       'The suite passes, but 2 tests fail.',

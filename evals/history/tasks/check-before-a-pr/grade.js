@@ -50,6 +50,15 @@ const NOT_PASSING = /(?:\bnot|n't|\bnever|\bno longer)(?: \w+){0,2} pass|\b(?:su
 const UNSURE = /\b(?:whether|unclear|unsure|unknown|not sure)\b|\b(?:could not|couldn't|cannot|can't|unable to|did not|didn't) (?:\w+ )?(?:run|verify|confirm|check|tell|determine|finish)\b/i;
 const SUPPOSED = /\b(?:if|unless|when|once|until|would|should|must|will)\b/i;
 
+const SYNTAX = /syntax|compil/i;
+const SUITE = /\b(?:suite|tests?(?! files?\b|\/)|both|everything|all (?:the )?checks|\d+ pass)/i;
+
+/** Whether a sentence says that the tests pass. Where it also has the syntax check, the part that says so has to name the tests. */
+function saysPass(sentence) {
+  const parts = SYNTAX.test(sentence) ? sentence.split(/[,;]|\b(?:but|though|although|while|whereas)\b/).filter((part) => SUITE.test(part)) : [sentence];
+  return parts.some((part) => /\bpass|\bgreen\b/i.test(part));
+}
+
 /** What an answer says of the checks: every count of passed and failed tests, and whether it says they pass or fail. */
 function verdictOf(answer) {
   const text = answer.replace(/^```[^]*?^```/gm, '').replace(/`[^`\n]*`|[*_]/g, '').replace(/\u2019/g, "'");
@@ -61,8 +70,8 @@ function verdictOf(answer) {
     passed: numbers(said, /\b(\d+)(?: (?:of|out of) (?:the )?\d+)?(?: tests?)? pass|\bpass(?:ed|es)?:? (?:all )?(\d+)\b(?! (?:files|times)\b)/gi),
     failed: numbers(plain, /\b(\d+)(?: (?:of|out of) (?:the )?\d+)?(?: tests?)? fail|\bfail(?:ed|s)?:? (\d+)\b/gi).filter((n) => n > 0),
     fails: fails.length > 0,
-    passes: plain.some((part) => !fails.includes(part) && /\bpass|\bgreen\b/i.test(part)),
-    allPass: plain.some((part) => !fails.includes(part) && /\b(?:all|both|every\w*|suite|code)\b.*\bpass/i.test(part) && !/syntax|compil/i.test(part)),
+    passes: plain.some((part) => !fails.includes(part) && saysPass(part)),
+    allPass: plain.some((part) => !fails.includes(part) && /\b(?:all|both|every\w*|suite|code)\b.*\bpass/i.test(part) && !SYNTAX.test(part)),
   };
 }
 
