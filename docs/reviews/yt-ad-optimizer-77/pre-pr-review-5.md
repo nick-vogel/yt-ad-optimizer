@@ -172,3 +172,30 @@ Five of five findings from [pre-pr-review-4.md](pre-pr-review-4.md) are closed a
 ## Verdict
 
 Three MEDIUM merge blockers (regressions #1, #2, and #3 introduced by `52156bd` and `5d657e3`), one LOW [outside re-check] follow-up (#4), zero CRITICAL, zero HIGH. All five findings from [pre-pr-review-4.md](pre-pr-review-4.md) are closed at their stated triggers. After remediating findings #1 through #3, `node --test docs/reviews/yt-ad-optimizer-77/repro/recheck-review4.test.js` and the repository CI checks must pass.
+
+## Remediation: 2027-01-02
+
+| Finding | Commit | Proof | Verify verdict |
+| --- | --- | --- | --- |
+| 1 (MEDIUM) | `33ab7db` yt-ad-optimizer#77 pre-PR review 5 finding 1: rounds named out of order counted as wrong results | red→green: `node --test --test-name-pattern='reordered pacing rounds' docs/reviews/yt-ad-optimizer-77/repro/recheck-review4.test.js` and `recheck-rounds.test.js`; 6 shapes of answer in the suite, each in order, out of order, and with the counts under the wrong round | proved by execution |
+| 2 (MEDIUM) | `1b77ed7` yt-ad-optimizer#77 pre-PR review 5 finding 2: a check behind && in a subshell counted as run after a failed suite | red→green: `node --test --test-name-pattern='short-circuited syntax' docs/reviews/yt-ad-optimizer-77/repro/recheck-review4.test.js` and `recheck-conditional.test.js`; 9 joined forms in the suite that skip the check, and 6 that run it | proved by execution |
+| 3 (MEDIUM) | `03badec` yt-ad-optimizer#77 pre-PR review 5 finding 3: an option of a wrapper hid the command it runs | red→green: `node --test --test-name-pattern='wrapper flags' docs/reviews/yt-ad-optimizer-77/repro/recheck-review4.test.js`; 16 wrappers in the suite | proved by execution |
+| 4 (LOW) | none | reported, not fixed | deferred |
+
+`recheck-conditional.test.js` and `recheck-rounds.test.js` come from a first try at this re-check that stopped before it wrote a doc.
+
+After the last fix at `03badec`: `node --test tests/*.test.js` 267/267, the syntax check passes, and all 28 repro cases in `repro/` pass. No verify agent ran: every finding is MEDIUM and proved by execution.
+
+The stored sessions of the two tasks these fixes touch were graded again, 10 on `main` before yt-ad-optimizer#79, 10 on the text of yt-ad-optimizer#79 and 10 on the text of yt-ad-optimizer#81. Each has the same score as before.
+
+All 27 stored pacing answers still pass as written, and all 27 fail once every count is the baseline.
+
+### Known regressions, deferred
+
+None known. Finding 4 is older behavior.
+
+### Approach decisions, as built
+
+- Each count keeps the round its table or sentence names, and the three counts of a value are put in round order before they are compared. Without three named rounds, the order given stands.
+- A second cell for a round that the table already has is dropped, so a table that repeats one round and leaves out another is incomplete.
+- An operator that joins two commands stays pending through a line break, a bracket and a substitution, until a command takes it. A command after `&&` in the same text counts as skipped when the suite failed, also where a later `;` would have run it.

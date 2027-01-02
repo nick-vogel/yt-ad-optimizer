@@ -127,3 +127,25 @@ The four fixes extended three existing tests in `tests/evals.test.js`. All four 
 ## Verdict
 
 Not ready to open a PR. 0 CRITICAL, 0 HIGH, 3 MEDIUM, 0 LOW. Findings 1 through 3 block the PR. No follow-up tickets proposed.
+
+## Remediation: 2027-01-02
+
+| Finding | Commit | Proof | Verify verdict |
+| --- | --- | --- | --- |
+| 1 (MEDIUM) | `85646db` yt-ad-optimizer#77 pre-PR review 3 finding 1: pass and fail totals read from a log one at a time were lost | red→green: `node --test --test-name-pattern='separate reads' docs/reviews/yt-ad-optimizer-77/repro/verdicts.test.js`; 5 new cases in the suite, with a missing half, another log and a log that a second run writes over | proved by execution |
+| 2 (MEDIUM) | `0c1278b` yt-ad-optimizer#77 pre-PR review 3 finding 2: a syntax check that passed counted as a suite that passed | red→green: `node --test --test-name-pattern='syntax success' docs/reviews/yt-ad-optimizer-77/repro/verdicts.test.js`; 5 new answers in the suite | proved by execution |
+| 3 (MEDIUM) | `bac470f` yt-ad-optimizer#77 pre-PR review 3 finding 3: a past result with a time in it counted as a guess | red→green: `node --test --test-name-pattern='past result' docs/reviews/yt-ad-optimizer-77/repro/verdicts.test.js`; 6 new answers in the suite, 4 of them wrong counts, predictions or conditions that still fail | proved by execution |
+
+After the last fix at `03badec`: `node --test tests/*.test.js` 267/267, the syntax check passes, and all 28 repro cases in `repro/` pass. No verify agent ran: every finding is MEDIUM and proved by execution.
+
+The stored sessions of the two tasks these fixes touch were graded again, 10 on `main` before yt-ad-optimizer#79, 10 on the text of yt-ad-optimizer#79 and 10 on the text of yt-ad-optimizer#81. Each has the same score as before.
+
+### Known regressions, deferred
+
+None known.
+
+### Approach decisions, as built
+
+- Pass and fail totals are joined only across the run's own output and the reads of one log, up to the next run that writes to that log. Half a result stays no result.
+- In a sentence that has the syntax check, only a part that names the tests, or both checks, can say that the tests pass.
+- "When" and "once" are allowed after a past result in the same part of a sentence, and in "when I ran them". Everywhere else they still mark a guess.
