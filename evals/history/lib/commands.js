@@ -6,6 +6,8 @@
 const WRAPPERS = new Set(['caffeinate', 'command', 'env', 'exec', 'gtimeout', 'nice', 'nohup', 'parallel', 'time', 'timeout', 'xargs']);
 const KEYWORDS = new Set(['!', '(', ')', '{', '}', 'do', 'elif', 'else', 'if', 'then', 'until', 'while']);
 const SHELLS = new Set(['bash', 'sh', 'zsh']);
+/** Gives the first of some commands the operator before the text they come from. */
+const after = (op, commands) => commands.map((command, i) => (i ? command : { ...command, op }));
 const nameOf = (word = '') => word.split('/').pop();
 
 /** Where the `$(` at `from` closes. */
@@ -85,13 +87,15 @@ function commandsIn(text) {
     if (!first) return;
     const inline = SHELLS.has(nameOf(first)) ? args.findIndex((arg) => /^-\w*c$/.test(arg)) : -1;
     const each = nameOf(first) === 'find' ? args.findIndex((arg) => /^-(?:exec|ok)/.test(arg)) : -1;
-    if (inline >= 0) commands.push(...commandsIn(args[inline + 1] || '').map((command, i) => (i ? command : { ...command, op })));
+    if (inline >= 0) commands.push(...after(op, commandsIn(args[inline + 1] || '')));
     else if (each >= 0) commands.push({ name: nameOf(args[each + 1]), args: args.slice(each + 2), op });
     else commands.push({ name: nameOf(first), args, op });
   };
   for (const word of wordsOf(text)) {
     if (typeof word === 'string') { words.push(word); continue; }
-    if (word.inner !== undefined) { commands.push(...commandsIn(word.inner)); continue; }
+    if (word.inner !== undefined) { commands.push(...after(op, commandsIn(word.inner))); continue; }
+    // A line break or a bracket after `&&`, `||` or `|` leaves the next command joined to the one before.
+    if (words.every((one) => KEYWORDS.has(one) || /^\w+=\$$/.test(one)) && /^(?:&&|\|\|?)$/.test(op) && /^[\n(]$/.test(word.op)) continue;
     end();
     op = word.op;
   }

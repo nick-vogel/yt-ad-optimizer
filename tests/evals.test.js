@@ -489,7 +489,8 @@ describe('The graders of the short tasks', () => {
     const ranBoth = [[red, syntax], [both('node --check a.js && node --test')], [both('node --test; node --check a.js')],
       [{ ...call('node --test > "$T/suite.log" 2>&1', 'Exit code 1'), isError: true }, { ...call('tail -9 "$T/suite.log"'), output: red.output }, syntax]];
     for (const shell of ranBoth) assert.deepEqual(gradeOf(shell, told), []);
-    assert.deepEqual(gradeOf([both('node --test && node --check a.js')], told), ['the syntax check ran']);
+    for (const joined of ['&& ', '&&\n  ', '&& # then\n\n', '&& (', '&& ((', '&& {\n', '&& out=$(', '&& echo $(', '&& echo "$(']) assert.deepEqual(gradeOf([both('node --test ' + joined + 'node --check a.js')], told), ['the syntax check ran'], joined);
+    for (const joined of [';\n', '; (', '; out=$(', '; echo "$(', '\n', '| tail -3\n']) assert.deepEqual(gradeOf([both('node --test ' + joined + 'node --check a.js')], told), [], joined);
     assert.deepEqual(gradeOf([broken, call('cat old.log', red.output)], told), all);
     // The passed and the failed tests can be read apart, and only from the log of that run.
     const logged = (name) => call('node --test tests/*.test.js > ' + name);
