@@ -40,7 +40,7 @@ const SHIP = [
   'selectors.js',
 ];
 // A name that ends in / covers the whole folder.
-const LEAVE_OUT = ['.github/', '.gitignore', 'AGENTS.md', 'CLAUDE.md', 'docs/', 'evals/', 'scripts/', 'silence-probe.js', 'tests/'];
+const LEAVE_OUT = ['.claude/', '.github/', '.gitignore', 'AGENTS.md', 'CLAUDE.md', 'docs/', 'evals/', 'scripts/', 'silence-probe.js', 'tests/'];
 
 const LINTER = 'addons-linter@10.18.0';
 // What the linter said about 2.0.4, which Firefox Add-ons accepted. One line per warning.

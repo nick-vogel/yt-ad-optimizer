@@ -18,6 +18,7 @@ const { sh } = require('../evals/history/lib/shell.js');
 
 const RUN = path.join(__dirname, '../evals/history/run.js');
 const TASKS = path.join(__dirname, '../evals/history/tasks');
+const { checkFiles } = require('../scripts/package.js');
 const grader = (task) => require(path.join(TASKS, task, 'grade.js'));
 
 let root;
@@ -138,6 +139,11 @@ describe('The folder a session works in', () => {
     assert.equal(textOf('content.js'), 'then');
     assert.equal(textOf('scripts/package.js'), script('AGENTS.md', 'then'));
   });
+});
+
+it('The store packages leave out everything the evals give an agent', () => {
+  const files = ['AGENTS.md', 'CLAUDE.md', '.claude/skills/x/SKILL.md', '.claude/settings.json', 'scripts/x.js', 'evals/history/x.js'];
+  assert.deepEqual(checkFiles(files, []), []);
 });
 
 describe('The command that runs the evals', { concurrency: true }, () => {
