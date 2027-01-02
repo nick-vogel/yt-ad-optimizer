@@ -256,3 +256,23 @@ const WRAPPERS = new Map(Object.entries({
 ## Verdict
 
 Two MEDIUM merge blockers (regressions #1 and #2 introduced by `33ab7db` and `03badec`), two LOW follow-ups (regressions #3 and #4 introduced by `33ab7db`), one LOW [outside re-check] follow-up (#5), zero CRITICAL, zero HIGH. All three fixed findings from [pre-pr-review-5.md](pre-pr-review-5.md) are closed at their stated triggers. After remediating findings #1 and #2, `node --test docs/reviews/yt-ad-optimizer-77/repro/recheck-review5.test.js` and the repository CI checks must pass.
+
+## Remediation: 2027-01-02
+
+| Finding | Commit | Proof | Verify verdict |
+| --- | --- | --- | --- |
+| 1 (MEDIUM) | `93a942f` yt-ad-optimizer#77 pre-PR review 8 finding 1: a note about a round moved the counts beside it | red→green: `node --test --test-name-pattern='notes column mentioning a round' docs/reviews/yt-ad-optimizer-77/repro/recheck-review5.test.js`; 8 new tables in the suite | proved by execution |
+| 2 (MEDIUM) | `34eb042` yt-ad-optimizer#77 pre-PR review 8 finding 2: an option with its word attached hid the command behind it | red→green: `node --test --test-name-pattern='attached wrapper flag operands' docs/reviews/yt-ad-optimizer-77/repro/recheck-review5.test.js`; 6 new wrappers in the suite | proved by execution |
+| 3, 4, 5 (LOW) | none | reported, not fixed | deferred |
+
+After the last fix: `node --test tests/*.test.js` 267/267, the syntax check passes, and all 32 repro cases in `repro/` pass. No verify agent ran: every fixed finding is MEDIUM and proved by execution. The 30 stored sessions of the two tasks these fixes touch were graded again, and each has the same score as before.
+
+### Known gaps, deferred
+
+- LOW, findings 3, 4 and 5 above.
+- LOW, older than these fixes: `timeout 1.5m node ...` is not read as a run of `node`, because only whole numbers are taken as a time.
+
+### Approach decisions, as built
+
+- A column names a round as "Round 1", "R1" or "1". A row names it only in a cell in front of the counts that begins with the round, so a note behind them is never read.
+- An option takes the next word only when no option that takes a word stands before it in the same cluster.
