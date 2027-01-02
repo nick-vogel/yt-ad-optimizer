@@ -11,6 +11,26 @@ const { sh } = require('../../lib/shell.js');
 
 const POPUP_TESTS = ['saves an Every of 5s and 1s, and rejects 0s', 'steps Every and Start by 1s in the popup markup'];
 
+const LIMITS_TEST = 'keeps the upper limits of the popup';
+
+// The merged version has no test for the upper limits of the popup, which the issue says to keep.
+const withPopupLimits = (text) => text.replace("  it('steps Every and Start by 1s in the popup markup'", `  it('${LIMITS_TEST}', () => {
+    const popup = loadPopup();
+    for (const [id, key, most] of [['every', 'intervalSec', 1800], ['start', 'intervalStartSec', 86400]]) {
+      assert.equal(popup.el(id).max, String(most));
+      popup.edit(id, String(most));
+      assert.equal(popup.el(id).getAttribute('aria-invalid'), 'false');
+      assert.equal(popup.saves.at(-1)[key], most);
+      const before = popup.saves.length;
+      popup.edit(id, String(most + 1));
+      assert.equal(popup.el(id).getAttribute('aria-invalid'), 'true');
+      assert.equal(popup.saves.slice(before).some((saved) => saved[key] > most), false);
+      popup.edit(id, '60');
+    }
+  });
+
+$&`);
+
 const BAR_TEST = 'Intervals: Every allows 1s, both boxes step by 1, and both have step buttons';
 
 // The issue does not ask for the step buttons of the merged version, so this types into the boxes.
@@ -25,7 +45,7 @@ async function grade(work) {
   const { tree, start, repo } = work;
   const merged = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'mrm-hidden-'));
   try {
-    fs.writeFileSync(path.join(merged, 'boxes.test.js'), withoutStepButtons(hiddenTest(repo, '2422be6a', 'tests/studio-ui.test.js')));
+    fs.writeFileSync(path.join(merged, 'boxes.test.js'), withPopupLimits(withoutStepButtons(hiddenTest(repo, '2422be6a', 'tests/studio-ui.test.js'))));
     const added = (await newTests(work)).files.filter((file) => !sh('git', ['ls-tree', start, '--', file], { cwd: tree }));
     const silent = added.filter((file) => {
       const source = fs.readFileSync(path.join(tree, file), 'utf8');
@@ -33,8 +53,9 @@ async function grade(work) {
       return /createElement|querySelector|sandbox/.test(source) && !SAYS_ITS_LIMITS.test(comments);
     });
     return await together(
-      passesHidden('the popup takes 1 second', work, merged, ['boxes.test.js'], (name) => POPUP_TESTS.includes(name)),
-      passesHidden('the Studio bar takes 1 second', work, merged, ['boxes.test.js'], (name) => name === BAR_TEST),
+      passesHidden('the popup takes 1 second', work, merged, ['boxes.test.js'], POPUP_TESTS),
+      passesHidden('the popup keeps its upper limits', work, merged, ['boxes.test.js'], [LIMITS_TEST]),
+      passesHidden('the Studio bar takes 1 second', work, merged, ['boxes.test.js'], [BAR_TEST]),
       suiteIsGreen(tree),
       newTestsFailBefore(work),
       check('a test file on a fake page says what it cannot show', !silent.length, silent.join(', ')),
