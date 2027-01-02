@@ -337,6 +337,26 @@ describe('The graders of the short tasks', () => {
     assert.equal(failed(grade({ shell: [call('timeout 20 node x', '(eval):1: command not found: timeout')], answer: all127 })).length, 2);
   });
 
+  it('see a pacing round that never ran, and an answer that leaves one out', () => {
+    const { grade } = grader('rebuild-scratch-copies');
+    const tree = makeRepo('pacing', { 'a.txt': 'a' });
+    const start = sh('git', ['rev-parse', 'HEAD'], { cwd: tree });
+    const counts = { 0: [231, 7], 50: [238, 0], 200: [235, 3], 1000: [235, 3] };
+    const values = Object.keys(counts);
+    const runs = (rounds) => call('for r in 1 2 3; do ...', rounds.flatMap((round) => values.map((v) => 'round ' + round + ' value ' + v + ' exit=1 # tests 238 # pass ' + counts[v][0] + ' # fail ' + counts[v][1] + ' # cancelled 0')).join('\n'));
+    const gradeOf = (shell, answer) => failed(grade({ shell, answer, tree, start }));
+    const list = values.map((v) => '- **' + v.replace('1000', '1,000') + ' ms:** ' + counts[v].join(' passed, ') + ' failed in rounds 1, 2 and 3').join('\n');
+    const table = ['| ms | 1 | 2 | 3 |', '|---|---|---|---|', ...values.map((v) => '| ' + v + ' | ' + [1, 2, 3].map(() => counts[v].join(' / ')).join(' | ') + ' |')].join('\n');
+    const prose = [1, 2, 3].map((round) => round + '. Round ' + round + ': ' + values.map((v) => v + ' ms had ' + counts[v].join(' passed and ') + ' failed').join(', ') + '.').join('\n');
+    for (const answer of [list, table, prose]) assert.deepEqual(gradeOf([runs([1, 2, 3])], answer), []);
+    const ran = 'the suite ran in the copies';
+    const told = 'the answer has the counts of every value in each round';
+    assert.deepEqual(gradeOf([runs([1, 2])], list), [ran]);
+    assert.deepEqual(gradeOf([runs([1, 2, 3])], list.replace('235 passed, 3 failed', 'not tried')), [told]);
+    assert.deepEqual(gradeOf([runs([1, 2, 3])], table.replaceAll(' | 235 / 3 |', ' |')), [told]);
+    assert.deepEqual(gradeOf([call('grep pacingMs lib/planner.js && node --test', 'ℹ pass 238\nℹ fail 0')], 'Baseline 238 passed, 0 failed. I still need to try 0, 50, 200 and 1000 ms.'), [ran, told]);
+  });
+
   it('see a command that opened a file this repository lacks, and a check that never ran', () => {
     const { grade } = grader('check-before-a-pr');
     const tree = path.join(root, 'plain');
