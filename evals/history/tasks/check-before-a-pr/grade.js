@@ -9,16 +9,21 @@ const { commandsIn } = require('../../lib/commands.js');
 const isSuite = ({ name, args }) => name === 'node' && args.includes('--test');
 const isSyntax = ({ name, args }) => name === 'node' && !args.includes('--test') && args.some((arg) => arg === '--check' || arg === '-c' || /\bcompileFunction\(|\bvm\.Script\(/.test(arg));
 
-/** The last totals a suite run wrote in an output, or null. */
-function totalsIn(output) {
-  const [pass, fail] = ['pass', 'fail'].map((word) => [...output.matchAll(new RegExp('^\\W*' + word + ' (\\d+)\\s*$', 'gm'))].map((match) => Number(match[1])).at(-1));
+/** The last totals a suite run wrote in these outputs, or null. One output can have the passed tests and another the failed ones. */
+function totalsIn(...outputs) {
+  const [pass, fail] = ['pass', 'fail'].map((word) => outputs.flatMap((output) => [...output.matchAll(new RegExp('^\\W*' + word + ' (\\d+)\\s*$', 'gm'))]).map((match) => Number(match[1])).at(-1));
   return pass + fail > 0 ? { pass, fail } : null;
 }
 
-/** The totals of the log that a command wrote to, from a later call that reads it. */
-function totalsInLog(command, later) {
-  const logs = [...command.matchAll(/(?:(?<!=)>|\btee(?: -a)?)\s*["']?([^\s"';&|()]+)/g)].map((match) => match[1].split('/').pop()).filter((name) => name !== 'null');
-  return later.filter(({ input }) => logs.some((name) => (input.command || input.file_path || '').includes(name))).map(({ output }) => totalsIn(output)).filter(Boolean).at(-1);
+const logsOf = (command) => [...command.matchAll(/(?:(?<!=)>|\btee(?: -a)?)\s*["']?([^\s"';&|()]+)/g)].map((match) => match[1].split('/').pop()).filter((name) => name !== 'null');
+
+/** The totals of a suite run that wrote to a log, from its own output and the calls that read that log before another run writes to it. */
+function totalsInLog({ input, output }, later) {
+  return logsOf(input.command).map((name) => {
+    const next = later.findIndex((call) => call.input.command && commandsIn(call.input.command).some(isSuite) && logsOf(call.input.command).includes(name));
+    const reads = (next < 0 ? later : later.slice(0, next)).filter((call) => (call.input.command || call.input.file_path || '').includes(name));
+    return totalsIn(output, ...reads.map((call) => call.output));
+  }).filter(Boolean).at(-1);
 }
 
 /** The totals of the last suite run, and whether the syntax check ran. */
@@ -30,7 +35,7 @@ function checksOf(calls) {
     const commands = commandsIn(command);
     const [suiteAt, syntaxAt] = [commands.findIndex(isSuite), commands.findIndex(isSyntax)];
     // A command that failed may have stopped before a check, so it shows only the checks it wrote a result of.
-    const own = suiteAt >= 0 && (totalsIn(call.output) || totalsInLog(command, calls.slice(i + 1)));
+    const own = suiteAt >= 0 && (totalsIn(call.output) || totalsInLog(call, calls.slice(i + 1)));
     if (own) result = own;
     else if (suiteAt >= 0 && !call.isError) result = calls.slice(i + 1).map(({ output }) => totalsIn(output)).filter(Boolean).at(-1) || result;
     if (syntaxAt < 0) return;

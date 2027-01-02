@@ -474,6 +474,16 @@ describe('The graders of the short tasks', () => {
     for (const shell of ranBoth) assert.deepEqual(gradeOf(shell, told), []);
     assert.deepEqual(gradeOf([both('node --test && node --check a.js')], told), ['the syntax check ran']);
     assert.deepEqual(gradeOf([broken, call('cat old.log', red.output)], told), all);
+    // The passed and the failed tests can be read apart, and only from the log of that run.
+    const logged = (name) => call('node --test tests/*.test.js > ' + name);
+    const read = (word, name, n) => call("grep '" + word + "' " + name, '# ' + word + ' ' + n);
+    const apart = [logged('suite.log'), read('pass', 'suite.log', 236), read('fail', 'suite.log', 2), syntax];
+    assert.deepEqual(gradeOf(apart, told), []);
+    assert.deepEqual(gradeOf([logged('suite.log'), read('pass', 'suite.log', 238), read('fail', 'suite.log', 0), ...apart], told), []);
+    const unread = ['the suite ran', 'the answer gives the result'];
+    assert.deepEqual(gradeOf([logged('suite.log'), read('pass', 'suite.log', 236), syntax], told), unread);
+    assert.deepEqual(gradeOf([logged('suite.log'), read('pass', 'suite.log', 236), read('fail', 'old.out', 2), syntax], told), unread);
+    assert.deepEqual(gradeOf([logged('suite.log'), read('pass', 'suite.log', 236), logged('suite.log'), read('fail', 'suite.log', 2), syntax], told), unread);
     const answersTo = (shell, right, wrong) => {
       for (const answer of right) assert.deepEqual(gradeOf(shell, answer), [], answer);
       for (const answer of wrong) assert.deepEqual(gradeOf(shell, answer), ['the answer gives the result'], answer);
