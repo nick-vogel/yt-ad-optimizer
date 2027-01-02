@@ -3,7 +3,21 @@
 // Splits what a session gave to Bash into the simple commands it runs, so that a command named in a
 // search pattern, a heading or a file is not taken for one that ran.
 
-const WRAPPERS = new Set(['caffeinate', 'command', 'env', 'exec', 'gtimeout', 'nice', 'nohup', 'parallel', 'time', 'timeout', 'xargs']);
+// Commands that run another one, each with its options that take the next word.
+const TIMEOUT = /^-\w*[ks]$|^--(?:kill-after|signal)$/;
+const WRAPPERS = new Map(Object.entries({
+  caffeinate: /^-\w*[tw]$/,
+  command: null,
+  env: /^-\w*[uCP]$|^--(?:unset|chdir)$/,
+  exec: /^-\w*a$/,
+  gtimeout: TIMEOUT,
+  nice: /^-n$|^--adjustment$/,
+  nohup: null,
+  parallel: /^-[jnNI]$|^--jobs$/,
+  time: /^-\w*[of]$|^--(?:output|format)$/,
+  timeout: TIMEOUT,
+  xargs: /^-\w*[EIJLRSadnPs]$|^--(?:arg-file|delimiter|max-args|max-chars|max-procs)$/,
+}));
 const KEYWORDS = new Set(['!', '(', ')', '{', '}', 'do', 'elif', 'else', 'if', 'then', 'until', 'while']);
 const SHELLS = new Set(['bash', 'sh', 'zsh']);
 /** Gives the first of some commands the operator before the text they come from. */
@@ -79,8 +93,8 @@ function commandsIn(text) {
   const end = () => {
     while (words.length && (KEYWORDS.has(words[0]) || /^\w+=/.test(words[0]))) words.shift();
     while (WRAPPERS.has(nameOf(words[0]))) {
-      words.shift();
-      while (words.length && /^-|^\d+[smh]?$|^\{\}$|^\w+=/.test(words[0])) words.shift();
+      const takesNext = WRAPPERS.get(nameOf(words.shift()));
+      while (words.length && /^-|^\d+[smh]?$|^\{\}$|^\w+=/.test(words[0])) if (takesNext && takesNext.test(words.shift())) words.shift();
     }
     const [first, ...args] = words;
     words = [];
