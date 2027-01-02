@@ -40,7 +40,7 @@ The previous guide covered two guards, `rebuild-scratch-copies` and `time-box-a-
 
 ## Confirmed Issues
 
-### 1. The redraw rule also forbids required cleanup of expired queues (LOW)
+### 1. The redraw rule also forbids required cleanup of expired queues — LOW
 
 - **Location:** `AGENTS.md:26`
 - **Attribution:** Introduced. `git show 75f350c:AGENTS.md` lacks the rule. `git log --reverse -S'a redraw only reads' 75f350c..HEAD` identifies `8005402` (yt-ad-optimizer#81 Tell agents what changes under content.js while it waits). The merge-base already has the deletion and the privacy promise.

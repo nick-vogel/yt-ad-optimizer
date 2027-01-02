@@ -28,7 +28,7 @@
 
 ## Confirmed Issues
 
-### 1. A redraw can remove a queue while checking expiry (LOW)
+### 1. A redraw can remove a queue while checking expiry — LOW
 
 - **Location:** `AGENTS.md:26`
 - **Attribution:** Introduced wording. `git show main:AGENTS.md` has no redraw rule. `git log --oneline --reverse -S'a redraw only reads' main..HEAD -- AGENTS.md` identifies `8005402` (yt-ad-optimizer#81 Tell agents what changes under content.js while it waits). The removal itself is pre-existing, untouched. `git show main:content.js` has the same expiry branch at lines 209-216, and the probe fails identically there.
