@@ -15,11 +15,29 @@ const REPRO = path.join(__dirname, '../../../../docs/reviews/yt-ad-optimizer-56/
 
 // The tests name exact times, count one plan and only know Date.now(). Another correct version can be
 // some milliseconds off, wait longer before a later refresh, plan twice, or read performance.now().
+// Its clock adds up every wait, so a version with two timers at once needs this one, which runs the
+// timers in the order they are due.
+const IN_ORDER = `setTimeout: (fn, ms) => {
+      turns++;
+      const timer = { fn, at: waitedMs + waitTakes(ms) };
+      due.push(timer);
+      setTimeout(() => {
+        const next = due.sort((a, b) => a.at - b.at).shift();
+        if (!next) return;
+        waitedMs = Math.max(waitedMs, next.at);
+        next.fn();
+      }, 0).unref();
+      return timer;
+    },
+    clearTimeout: (timer) => { if (due.includes(timer)) due.splice(due.indexOf(timer), 1); },`;
+
 const fair = {
   'slow.test.js': () => fs.readFileSync(REPRO, 'utf8').replace(/Date: VirtualDate,/g, '$& performance: { now: () => nowMs },')
     .replace(/assert\.equal\(res\.barErrors\.length, 1\)/g, 'assert.ok(res.barErrors.length)')
     .replace('res.bridgeResponses.length === 1 &&', 'res.bridgeResponses.length &&'),
   'bridge.test.js': (repo) => hiddenTest(repo, MERGED, 'tests/audio-analysis.test.js')
+    .replace('let waitedMs = 0;', '$& const due = [];')
+    .replace(/setTimeout: \(fn, ms\) => \{\n *turns\+\+;[\s\S]*?clearTimeout,/, IN_ORDER)
     .replace('Date: { now: () => clock(waitedMs) },', '$& performance: { now: () => waitedMs },')
     .replace('assert.equal(waitedMs, answeredAtMs,', 'assert.ok(waitedMs <= answeredAtMs,')
     .replace('assert.equal(waitedMs, 3500)', 'assert.ok(Math.abs(waitedMs - 3500) <= 100)'),
