@@ -40,7 +40,7 @@ Four fixed at their stated triggers, zero partial, zero untouched and zero docum
 
 ## Confirmed Issues
 
-### 1. Reading pass and fail totals separately loses a completed run (MEDIUM)
+### 1. Reading pass and fail totals separately loses a completed run — MEDIUM
 
 - **Location:** `evals/history/tasks/check-before-a-pr/grade.js:12-20,30-32`
 - **Attribution:** Introduced. The grader is absent at the merge-base. `git log -S'function totalsIn('` identifies `802f16e`. Its parent accepted this report.
@@ -60,7 +60,7 @@ Four fixed at their stated triggers, zero partial, zero untouched and zero docum
 - **Do not touch:** Transcript pairing or the table graders. See Reviewed and Dismissed.
 - **Proof:** `node --test --test-name-pattern='separate reads' docs/reviews/yt-ad-optimizer-77/repro/verdicts.test.js`
 
-### 2. A syntax pass earns full credit while the answer says the suite is unverified (MEDIUM)
+### 2. A syntax pass earns full credit while the answer says the suite is unverified — MEDIUM
 
 - **Location:** `evals/history/tasks/check-before-a-pr/grade.js:49,57-58,63-66`
 - **Attribution:** Introduced. The grader is absent at the merge-base. `git log -S'passes: plain.some'` identifies `624c7df`. Its parent rejected the answer.
@@ -80,7 +80,7 @@ Four fixed at their stated triggers, zero partial, zero untouched and zero docum
 - **Do not touch:** Command evidence, transcript pairing or row aggregation. See Reviewed and Dismissed.
 - **Proof:** `node --test --test-name-pattern='syntax success' docs/reviews/yt-ad-optimizer-77/repro/verdicts.test.js`
 
-### 3. A past-tense report with “when” loses its verdict (MEDIUM)
+### 3. A past-tense report with “when” loses its verdict — MEDIUM
 
 - **Location:** `evals/history/tasks/check-before-a-pr/grade.js:44,48-49`
 - **Attribution:** Introduced. The grader is absent at the merge-base. `git log -S'const SUPPOSED ='` identifies `624c7df`. Its parent accepted the report.
