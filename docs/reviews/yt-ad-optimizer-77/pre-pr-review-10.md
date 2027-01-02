@@ -145,3 +145,16 @@ Tests modified/added vs `7724a67`: 2 existing test cases in `tests/evals.test.js
 ## Verdict
 
 Not ready to open the PR. 0 CRITICAL, 1 HIGH, 0 MEDIUM, 1 LOW. Gate: fix Finding 1 (HIGH, synchronous infinite loop in `evals/history/lib/commands.js` on `command` / `nohup` with flags or assignments) before opening the PR, and verify `node --test docs/reviews/yt-ad-optimizer-77/repro/review10-commands-hang.test.js` and the repository CI checks pass. Finding 2 (LOW) can ship as a follow-up.
+
+## Remediation: 2027-01-02
+
+| Finding | Commit | Proof | Verify verdict |
+| --- | --- | --- | --- |
+| 1 (HIGH) | `302c573` yt-ad-optimizer#77 pre-PR review 10 finding 1: an option of command or nohup hung the grader | red→green: `node --test docs/reviews/yt-ad-optimizer-77/repro/review10-commands-hang.test.js`; 4 new wrappers and 2 probes with `command -v` in the suite | proved by execution |
+| 2 (LOW) | none | reported, not fixed | deferred |
+
+After the fix: `node --test tests/*.test.js` 267/267, the syntax check passes, and all 34 repro cases in `repro/` pass. About 400,000 random shell texts went through `commandsIn` without a hang or an error, and the same run hangs on the code before the fix. The 15 stored sessions of this task were graded again, and each set has the same score as before. No verify agent ran: the finding is proved by execution.
+
+### Approach decisions, as built
+
+- Each turn of the loop takes one word off before it asks whether that option needs another, so the loop ends for every wrapper.
