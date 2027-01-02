@@ -146,6 +146,21 @@ describe('The command that runs the evals', { concurrency: true }, () => {
     assert.equal(sh('git', ['status', '--porcelain'], { cwd: repo }), '');
   });
 
+  it('gives each session a temporary folder of its own, and removes it', async () => {
+    const repo = makeRepo('temporary', { 'a.txt': 'a' });
+    const tasks = makeTasks('temporary-tasks', "({ answer }) => [{ name: 'says done', pass: answer === 'done', detail: '' }]");
+    const seen = path.join(root, 'temporary-seen');
+    const agent = 'cat >/dev/null; mkdir "$TMPDIR/work" && echo "$TMPDIR $CLAUDE_CODE_TMPDIR" >> ' + seen + "; echo '" + init('none') + "'; echo '" + result + "'\n";
+    const { status, stderr } = await runEval(repo, { tasks, args: ['--out', path.join(root, 'temporary-out'), '--trials', '2'], agent });
+    assert.equal(status, 0, stderr);
+    const folders = fs.readFileSync(seen, 'utf8').trim().split('\n').map((line) => line.split(' '));
+    assert.equal(new Set(folders.flat()).size, 2);
+    for (const [temporary, claude] of folders) {
+      assert.equal(temporary, claude);
+      assert.equal(fs.existsSync(temporary), false);
+    }
+  });
+
   it('stops at the first event that says the plan does not pay', async () => {
     const repo = makeRepo('billed', { 'a.txt': 'a' });
     const tasks = makeTasks('billed-tasks', '() => []');

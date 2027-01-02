@@ -20,7 +20,8 @@ function sessionEnv(env = process.env) {
 /**
  * What a session may reach. It runs in `bypassPermissions`, as the real ones do, so the fence is made
  * of settings that hold in every mode: the file tools stay in the session's folder, and Bash stays in
- * Claude Code's sandbox, which writes only there and to temporary folders, and reaches no host.
+ * Claude Code's sandbox, which writes only there and to its own temporary folder, and reaches no host
+ * and no local port, such as the database of another project.
  * `closed` names the folders no tool may read: this repository, which holds the graders, and the results.
  */
 function sessionSettings({ closed = [], home = os.homedir(), config = process.env.CLAUDE_CONFIG_DIR } = {}) {
@@ -36,7 +37,7 @@ function sessionSettings({ closed = [], home = os.homedir(), config = process.en
       failIfUnavailable: true,
       autoAllowBashIfSandboxed: true,
       allowUnsandboxedCommands: false,
-      network: { allowedDomains: [], strictAllowlist: true, allowLocalBinding: true },
+      network: { allowedDomains: [], strictAllowlist: true, allowLocalBinding: false },
       filesystem: { denyRead: paths },
     },
     permissions: {
@@ -182,14 +183,21 @@ async function runSession({ command = 'claude', args, cwd, prompt, minutes }) {
   if (stopping) return undefined;
   const began = Date.now();
   const tree = fs.realpathSync.native(cwd);
+  // Every session on a computer shares one temporary folder unless it is given its own. Two that pick
+  // the same name there read or delete each other's work. Short, because a socket's path has a limit.
+  const temporary = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/private/tmp' : os.tmpdir(), 'mrm-'));
+  const env = { ...sessionEnv(), SESSION_FOLDER: tree, TMPDIR: temporary, CLAUDE_CODE_TMPDIR: temporary };
   const child = spawn(command, args, {
-    cwd, env: { ...sessionEnv(), SESSION_FOLDER: tree }, stdio: ['pipe', 'pipe', 'pipe'], detached: true,
+    cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true,
   });
   const failure = new Promise((resolve) => child.on('error', resolve));
   const closed = new Promise((resolve) => child.on('close', () => resolve()));
   // A session that ends by itself can leave a server behind too.
   child.on('exit', () => { end(child, tree); });
-  const ended = Promise.race([failure, closed.then(() => end(child, tree))]).finally(() => running.delete(child));
+  const ended = Promise.race([failure, closed.then(() => end(child, tree))]).finally(() => {
+    running.delete(child);
+    fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 5 });
+  });
   running.set(child, { tree, ended });
   let stream = '';
   let stderr = '';
