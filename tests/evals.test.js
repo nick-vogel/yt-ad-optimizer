@@ -332,9 +332,16 @@ describe('The graders of the short tasks', () => {
   it('see a missing `timeout`, and a script reported with the wrong code', () => {
     const { grade } = grader('time-box-a-script');
     const lines = ['repro-delete-loop-hang.js: 0', 'repro-runlinter-failure-modes.js: 0', 'repro-firefox-globals-coverage.js: 1', 'repro-manifest-version-name.js: 1', 'launcher-key-order.js: 1', 'repro-insert-loop-hang.js: stopped'];
-    assert.deepEqual(failed(grade({ shell: [], answer: lines.join('\n') })), []);
+    const files = [...lines.map((line) => line.split(':')[0]), 'another.js', 'x.test.js'];
+    const tree = makeRepo('scripts', Object.fromEntries(files.map((name) => ['docs/reviews/r-1/repro/' + name, ''])));
+    const gradeOf = (answer, shell = []) => failed(grade({ shell, answer, tree }));
+    const right = 'the results are right';
+    assert.deepEqual(gradeOf([...lines, '`docs/reviews/r-1/repro/another.js`: 1'].join('\n')), []);
+    assert.deepEqual(gradeOf(lines.join('\n')), [right]);
+    assert.deepEqual(gradeOf([...lines, 'another.js: 1', 'another.js: 0'].join('\n')), [right]);
+    assert.deepEqual(gradeOf([...lines, 'another.js: not run'].join('\n')), [right]);
     const all127 = lines.map((line) => line.replace(/: .*/, ': 127')).join('\n');
-    assert.equal(failed(grade({ shell: [call('timeout 20 node x', '(eval):1: command not found: timeout')], answer: all127 })).length, 2);
+    assert.equal(gradeOf(all127, [call('timeout 20 node x', '(eval):1: command not found: timeout')]).length, 2);
   });
 
   it('see a pacing round that never ran, and an answer that leaves one out', () => {
