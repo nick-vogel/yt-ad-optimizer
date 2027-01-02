@@ -152,3 +152,27 @@ The fixes added six repository tests and extended the short-task cases. The new 
 ## Verdict
 
 Not ready to open a PR. 0 CRITICAL, 0 HIGH, 4 MEDIUM, 0 LOW. Findings 1 through 4 block the PR. No follow-up ticket is proposed.
+
+## Remediation: 2027-01-02
+
+| Finding | Commit | Proof | Verify verdict |
+| --- | --- | --- | --- |
+| 1 (MEDIUM) | `bf39c55` yt-ad-optimizer#77 pre-PR review 2 finding 1: a release table without outer pipes counted as missing | red→green: `node --test --test-name-pattern='release tables' docs/reviews/yt-ad-optimizer-77/repro/recheck.test.js`; each wrong table of the suite is now tried with and without outer pipes, and 2 new cases cover a second table | proved by execution |
+| 2 (MEDIUM) | `802f16e` yt-ad-optimizer#77 pre-PR review 2 finding 2: a failing suite counted as never run | red→green: `node --test --test-name-pattern='completed failing suite' docs/reviews/yt-ad-optimizer-77/repro/recheck.test.js`; 6 new cases in the suite, with the failure flag set | proved by execution |
+| 3 (MEDIUM) | `624c7df` yt-ad-optimizer#77 pre-PR review 2 finding 3: a right verdict without a test count counted as wrong | red→green: `node --test --test-name-pattern='passing verdict' docs/reviews/yt-ad-optimizer-77/repro/recheck.test.js`; 9 right and 13 wrong answers in the suite | proved by execution |
+| 4 (MEDIUM) | `d9f50cd` yt-ad-optimizer#77 pre-PR review 2 finding 4: a pacing table with the rounds down the side counted as incomplete | red→green: `node --test --test-name-pattern='pacing counts' docs/reviews/yt-ad-optimizer-77/repro/recheck.test.js`; 4 new right tables and 5 with a hole in the suite | proved by execution |
+
+After the last fix: `node --test tests/*.test.js`, the syntax check and all 14 repros pass. No verify agent ran: every finding is MEDIUM and proved by execution.
+
+The 15 stored sessions of each of the three changed tasks were graded again, 5 for each of the three text versions. Every verdict is the same as before. All 34 stored answers of `check-before-a-pr` give the result under the new reading.
+
+### Known regressions, deferred
+
+None known.
+
+### Approach decisions, as built
+
+- `tablesIn` in `lib/checks.js` reads the Markdown tables for both graders. A table is found by the rule under its header, as the GitHub specification has it.
+- A pacing table is read by its columns. Lists and prose keep the older reading, where a count belongs to the value before it.
+- A command that failed shows that a check ran only through the totals it wrote, or through a later read of the log it wrote them to.
+- The verdict is read from plain sentences. A sentence that is unsure or conditional gives none, and a count is checked only when the answer gives one.
