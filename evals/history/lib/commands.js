@@ -3,20 +3,20 @@
 // Splits what a session gave to Bash into the simple commands it runs, so that a command named in a
 // search pattern, a heading or a file is not taken for one that ran.
 
-// Commands that run another one, each with its options that take the next word.
-const TIMEOUT = /^-\w*[ks]$|^--(?:kill-after|signal)$/;
+// Commands that run another one, each with its options that take the next word. In `-Ijs` the option has its word already.
+const TIMEOUT = /^-[^ks\W]*[ks]$|^--(?:kill-after|signal)$/;
 const WRAPPERS = new Map(Object.entries({
-  caffeinate: /^-\w*[tw]$/,
+  caffeinate: /^-[^tw\W]*[tw]$/,
   command: null,
-  env: /^-\w*[uCP]$|^--(?:unset|chdir)$/,
-  exec: /^-\w*a$/,
+  env: /^-[^uCP\W]*[uCP]$|^--(?:unset|chdir)$/,
+  exec: /^-[^a\W]*a$/,
   gtimeout: TIMEOUT,
   nice: /^-n$|^--adjustment$/,
   nohup: null,
   parallel: /^-[jnNI]$|^--jobs$/,
-  time: /^-\w*[of]$|^--(?:output|format)$/,
+  time: /^-[^of\W]*[of]$|^--(?:output|format)$/,
   timeout: TIMEOUT,
-  xargs: /^-\w*[EIJLRSadnPs]$|^--(?:arg-file|delimiter|max-args|max-chars|max-procs)$/,
+  xargs: /^-[^EIJLRSadnPs\W]*[EIJLRSadnPs]$|^--(?:arg-file|delimiter|max-args|max-chars|max-procs)$/,
 }));
 const KEYWORDS = new Set(['!', '(', ')', '{', '}', 'do', 'elif', 'else', 'if', 'then', 'until', 'while']);
 const SHELLS = new Set(['bash', 'sh', 'zsh']);
