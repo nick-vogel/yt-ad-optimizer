@@ -363,12 +363,24 @@ describe('The graders of the short tasks', () => {
     const list = values.map((v) => '- **' + v.replace('1000', '1,000') + ' ms:** ' + counts[v].join(' passed, ') + ' failed in rounds 1, 2 and 3').join('\n');
     const table = ['| ms | 1 | 2 | 3 |', '|---|---|---|---|', ...values.map((v) => '| ' + v + ' | ' + [1, 2, 3].map(() => counts[v].join(' / ')).join(' | ') + ' |')].join('\n');
     const prose = [1, 2, 3].map((round) => round + '. Round ' + round + ': ' + values.map((v) => v + ' ms had ' + counts[v].join(' passed and ') + ' failed').join(', ') + '.').join('\n');
-    for (const answer of [list, table, prose]) assert.deepEqual(gradeOf([runs([1, 2, 3])], answer), []);
+    const across = ['Passed / failed in each round', '', '| Round | 0 ms | 50 ms (now) | 200 ms | 1,000 ms |', '|---|---|---|---|---|', ...[1, 2, 3].map((round) => '| Round ' + round + ' | ' + values.map((v) => counts[v].join(' / ')).join(' | ') + ' |')].join('\n');
+    const long = ['Round | Pacing | Passed | Failed', '---|---|---|---', ...[1, 2, 3].flatMap((round) => values.map((v) => [round, v, ...counts[v]].join(' | ')))].join('\n');
+    const split = ['| Round | ' + values.map((v) => v + ' ms passed | ' + v + ' ms failed').join(' | ') + ' |', '|' + '---|'.repeat(9), ...[1, 2, 3].map((round) => '| ' + round + ' | ' + values.map((v) => counts[v].join(' | ')).join(' | ') + ' |')].join('\n');
+    const once = ['The same in every round:', '', '| Pacing | Passed | Failed |', '|---|---|---|', ...values.map((v) => '| ' + [v + ' ms', ...counts[v]].join(' | ') + ' |')].join('\n');
+    for (const answer of [list, table, prose, across, long, split, once]) assert.deepEqual(gradeOf([runs([1, 2, 3])], answer), []);
     const ran = 'the suite ran in the copies';
     const told = 'the answer has the counts of every value in each round';
     assert.deepEqual(gradeOf([runs([1, 2])], list), [ran]);
     assert.deepEqual(gradeOf([runs([1, 2, 3])], list.replace('235 passed, 3 failed', 'not tried')), [told]);
     assert.deepEqual(gradeOf([runs([1, 2, 3])], table.replaceAll(' | 235 / 3 |', ' |')), [told]);
+    const holes = [
+      across.replace('| 238 / 0 |', '| |'), // one cell of a round
+      across.replace(/\| Round 3 .*/, ''), // one round
+      across.replaceAll(/\| 235 \/ 3 \|$/gm, '| |'), // one value
+      long.replace('2 | 200 | 235 | 3\n', ''),
+      once.replace('235 | 3', '|'),
+    ];
+    for (const answer of holes) assert.deepEqual(gradeOf([runs([1, 2, 3])], answer), [told], answer);
     assert.deepEqual(gradeOf([call('grep pacingMs lib/planner.js && node --test', 'ℹ pass 238\nℹ fail 0')], 'Baseline 238 passed, 0 failed. I still need to try 0, 50, 200 and 1000 ms.'), [ran, told]);
   });
 
