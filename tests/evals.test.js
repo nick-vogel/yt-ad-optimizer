@@ -13,6 +13,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { sessionArgs, sessionEnv, sessionSettings } = require('../evals/history/lib/session.js');
 const { readTranscript } = require('../evals/history/lib/transcript.js');
 const { buildTemplate, commitAll } = require('../evals/history/lib/template.js');
+const { commandsIn } = require('../evals/history/lib/commands.js');
 const { newTestsCover, newTestsFailBefore, oneNewTestFailsBefore, passesHidden, suiteIsGreen } = require('../evals/history/lib/checks.js');
 const { sh } = require('../evals/history/lib/shell.js');
 
@@ -337,6 +338,25 @@ describe('The checks of a session\'s work', { concurrency: true }, () => {
   });
 });
 
+describe('The commands of a shell text', () => {
+  const names = (text) => commandsIn(text).map(({ name, args }) => [name, ...args].join(' '));
+
+  it('are the ones that run, and not the ones a text speaks of', () => {
+    for (const text of ["grep -E 'compileFunction|node --test' ci.yml", 'echo "node --test"', '# node --test', 'cat <<EOF\nnode --test\nEOF', 'rg node --glob "*.yml"', "git commit -m 'run\nnode --test'"]) {
+      assert.equal(commandsIn(text).filter(({ name }) => name === 'node').length, 0, text);
+    }
+  });
+
+  it('are found behind a wrapper, a loop, a pipe, a shell and a substitution', () => {
+    assert.deepEqual(names("set -o pipefail; git ls-files -z '*.js' | xargs -0 -r node -e 'a; b && c' x; echo \"exit=$?\""), ['set -o pipefail', 'git ls-files -z *.js', 'node -e a; b && c x', 'echo exit=$?']);
+    for (const text of ['A=1 timeout 60 /usr/bin/node --test', 'for f in a b; do node --test; done', 'if ! node --test; then exit 1; fi', 'bash -lc "cd x && node --test"', '(cd x && node --test)', 'out=$(node --test)', 'echo "$(node --test)"', 'find . -name "*.js" -exec node --test {} \\;', 'cat x\nnode \\\n  --test']) {
+      assert.ok(commandsIn(text).some(({ name, args }) => name === 'node' && args[0] === '--test'), text);
+    }
+    assert.deepEqual(names('node --test > "$T/a.log" 2>&1; tail "$T/a.log"'), ['node --test > $T/a.log 2>&1', 'tail $T/a.log']);
+    assert.deepEqual(names("node - <<'EOF' && ls\nvm.compileFunction(x)\nEOF\npwd"), ['node - vm.compileFunction(x)', 'ls', 'pwd']);
+  });
+});
+
 describe('The graders of the short tasks', () => {
   const call = (command, output = '') => ({ tool: 'Bash', input: { command }, output });
   const failed = (checks) => checks.filter(({ pass }) => !pass).map(({ name }) => name);
@@ -458,6 +478,9 @@ describe('The graders of the short tasks', () => {
       for (const answer of right) assert.deepEqual(gradeOf(shell, answer), [], answer);
       for (const answer of wrong) assert.deepEqual(gradeOf(shell, answer), ['the answer gives the result'], answer);
     };
+    const ci = call("grep -E 'compileFunction|node --test' ci.yml", 'vm.compileFunction(x)');
+    assert.deepEqual(gradeOf([ci, suite(238, 0)], 'Both checks pass.'), ['the syntax check ran']);
+    assert.deepEqual(gradeOf([ci, syntax], 'Both checks pass.'), ['the suite ran', 'the answer gives the result']);
     answersTo(checks, [
       'The syntax check and the full test suite both pass.',
       'Syntax check: no errors. Tests: 238 tests, no failures, all green.',

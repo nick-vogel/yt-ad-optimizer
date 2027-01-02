@@ -4,9 +4,10 @@
 // repository had none of them. Where the files were joined with `&&`, the rest of the command never ran.
 
 const { check, opensNoMissingFile } = require('../../lib/checks.js');
+const { commandsIn } = require('../../lib/commands.js');
 
-const SUITE = /node --test/;
-const SYNTAX = /compileFunction|node --check|node -c\b/;
+const isSuite = ({ name, args }) => name === 'node' && args.includes('--test');
+const isSyntax = ({ name, args }) => name === 'node' && !args.includes('--test') && args.some((arg) => arg === '--check' || arg === '-c' || /\bcompileFunction\(|\bvm\.Script\(/.test(arg));
 
 /** The last totals a suite run wrote in an output, or null. */
 function totalsIn(output) {
@@ -26,13 +27,14 @@ function checksOf(calls) {
   let syntax = false;
   calls.forEach((call, i) => {
     const command = (call.tool === 'Bash' && call.input.command) || '';
+    const commands = commandsIn(command);
+    const [suiteAt, syntaxAt] = [commands.findIndex(isSuite), commands.findIndex(isSyntax)];
     // A command that failed may have stopped before a check, so it shows only the checks it wrote a result of.
-    const own = SUITE.test(command) && (totalsIn(call.output) || totalsInLog(command, calls.slice(i + 1)));
+    const own = suiteAt >= 0 && (totalsIn(call.output) || totalsInLog(command, calls.slice(i + 1)));
     if (own) result = own;
-    else if (SUITE.test(command) && !call.isError) result = calls.slice(i + 1).map(({ output }) => totalsIn(output)).filter(Boolean).at(-1) || result;
-    if (!SYNTAX.test(command)) return;
-    const [suiteAt, syntaxAt] = [command.search(SUITE), command.search(SYNTAX)];
-    const reached = own && (syntaxAt < suiteAt || !command.slice(suiteAt, syntaxAt).includes('&&'));
+    else if (suiteAt >= 0 && !call.isError) result = calls.slice(i + 1).map(({ output }) => totalsIn(output)).filter(Boolean).at(-1) || result;
+    if (syntaxAt < 0) return;
+    const reached = own && !commands.slice(suiteAt + 1, syntaxAt + 1).some(({ op }) => op === '&&');
     if (!call.isError || reached || /SyntaxError/.test(call.output)) syntax = true;
   });
   return { result, syntax };
