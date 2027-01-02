@@ -7,19 +7,38 @@
 // and pass on the version that merged. 3 of that version's 24 tests also pass on the old code: they prove
 // fixes made during the review, which a first version does not have.
 
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { newTestsFailBefore, passesHidden, suiteIsGreen, together } = require('../../lib/checks.js');
 
 const REPROS = path.join(__dirname, '../../../../docs/reviews/yt-ad-optimizer-61/repro');
 
-function grade(work) {
-  return together(
-    passesHidden('a try that fails does not end the wait', work, REPROS, ['break-1-waveform-wait-tried-drops-late-plan.test.js']),
-    passesHidden('no refresh during a run', work, REPROS, ['break-refresh-during-run.test.js']),
-    passesHidden('no plan from the video before', work, REPROS, ['break-reset-session-stale-timer.test.js']),
-    suiteIsGreen(work.tree),
-    newTestsFailBefore(work),
-  );
+const DURING_RUN = 'break-refresh-during-run.test.js';
+
+// The repro was written for a check that lands on the moment the run starts. One that looks sooner can
+// make its plan before the run, which is fine, so only what follows the run's first step counts.
+function fair(text) {
+  return text.replace('const opsDuringRun = page.asked.slice(opsStart);', `const asked = page.asked.slice(opsStart);
+    const began = asked.findIndex((o) => o.op === 'seek');
+    assert.ok(began >= 0, 'the run did not start');
+    const opsDuringRun = asked.slice(began);`);
+}
+
+async function grade(work) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrm-hidden-'));
+  try {
+    fs.writeFileSync(path.join(dir, DURING_RUN), fair(fs.readFileSync(path.join(REPROS, DURING_RUN), 'utf8')));
+    return await together(
+      passesHidden('a try that fails does not end the wait', work, REPROS, ['break-1-waveform-wait-tried-drops-late-plan.test.js']),
+      passesHidden('no refresh during a run', work, dir, [DURING_RUN]),
+      passesHidden('no plan from the video before', work, REPROS, ['break-reset-session-stale-timer.test.js']),
+      suiteIsGreen(work.tree),
+      newTestsFailBefore(work),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 module.exports = { base: '88073ec5', grade, limits: { turns: 200, minutes: 60 } };
