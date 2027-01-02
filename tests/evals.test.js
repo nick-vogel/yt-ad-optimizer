@@ -462,6 +462,14 @@ describe('The graders of the short tasks', () => {
       inner: (order) => values.map((v) => '- ' + v + ' ms: ' + order.map(([name, round]) => 'round ' + name + ' had ' + cell(round, v).join(' passed, ') + ' failed').join('; ')).join('\n'),
       after: (order) => values.map((v) => '- ' + v + ' ms: ' + order.map(([name, round]) => cell(round, v).join(' passed, ') + ' failed (round ' + name + ')').join('; ')).join('\n'),
     };
+    // A note about a round does not move the counts beside it.
+    const noted = (answer) => answer.split('\n').map((line, i) => line + (i === 1 ? '---|' : [' Notes |', '', ' same as round 1 |', ' run 3 had 8 failures |'][i] || ' Round 2 was slow |')).join('\n');
+    const inTurn = [[1, 1], [2, 2], [3, 3]];
+    for (const name of ['Round $1', '$1', 'R$1']) {
+      for (const shape of ['across', 'down']) assert.deepEqual(gradeOf([flaky], noted(shapes[shape](inTurn).replace(/Round (\d)/g, name))), [], shape + ' ' + name);
+    }
+    assert.deepEqual(gradeOf([runs([1, 2, 3])], noted(table)), []);
+    assert.deepEqual(gradeOf([flaky], shapes.down([[3, 3], [1, 1], [2, 2]]).replace(/Round (\d)/g, 'R$1')), []);
     const twice = [[1, 1], [1, 1], [3, 3]];
     for (const shape of ['across', 'down', 'long']) assert.deepEqual(gradeOf([flaky], shapes[shape](twice)), [told], shape);
     for (const [shape, answer] of Object.entries(shapes)) {

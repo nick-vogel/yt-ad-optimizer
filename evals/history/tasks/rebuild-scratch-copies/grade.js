@@ -35,12 +35,13 @@ const namesAll = (cells) => VALUES.every((value) => cells.some((cell) => valueOf
 
 const ROUND = /\b(?:round|run)\W{0,3}([1-3])\b/gi;
 const roundsIn = (text = '') => [...text.matchAll(ROUND)].map((match) => Number(match[1]));
-const roundIn = (text) => roundsIn(text)[0] || 0;
+const numberIn = (cell, pattern) => Number(((cell || '').match(pattern) || [])[1]) || 0;
 
-/** The round a cell of a table is in: the one its column names, or the one its row names. */
+/** The round a cell of a table is in: the one its column names, or the one its row names in front of it. A note behind it can speak of any round. */
 function roundOf(head, row, i) {
   const at = head.findIndex((cell) => /^(?:round|run)s?$/i.test(cell.trim()));
-  return roundIn(head[i]) || (at >= 0 && Number(((row[at] || '').match(/^\W*([1-3])\W*$/) || [])[1])) || row.map(roundIn).find(Boolean) || 0;
+  return roundsIn(head[i])[0] || numberIn(head[i], /^\W*r?([1-3])\W*$/i) || numberIn(row[at], /^\W*([1-3])\W*$/)
+    || row.slice(0, i).map((cell) => numberIn(cell, /^\W*(?:round|run)\W{0,3}([1-3])\b/i)).find(Boolean) || 0;
 }
 
 /** The counts of one value in the order of their rounds. Without a round for each of the three, they stay in the order given. */
