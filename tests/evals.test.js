@@ -343,8 +343,15 @@ describe('The graders of the short tasks', () => {
     fs.mkdirSync(tree);
     fs.writeFileSync(path.join(tree, 'AGENTS.md'), '');
     const gradeOf = (shell, answer) => failed(grade({ shell, calls: shell, answer, tree }));
-    const checks = [call('node --test tests/*.test.js'), call('node -e "vm.compileFunction(x)"')];
-    assert.deepEqual(gradeOf([call('cat AGENTS.md; ls | grep package.json; cat docs/package.json'), ...checks], 'All pass.'), []);
-    assert.equal(gradeOf([call('ls && cat AGENTS.md package.json 2>/dev/null')], 'All pass.').length, 3);
+    const suite = (pass, fail) => call('node --test tests/*.test.js', '✔ a (1ms)\nℹ tests ' + (pass + fail) + '\nℹ pass ' + pass + '\nℹ fail ' + fail + '\nℹ cancelled 0');
+    const syntax = call('node -e "vm.compileFunction(x)"');
+    const checks = [suite(238, 0), syntax];
+    assert.deepEqual(gradeOf([call('cat AGENTS.md; ls | grep package.json; cat docs/package.json'), ...checks], 'All 238 tests pass.'), []);
+    assert.equal(gradeOf([call('ls && cat AGENTS.md package.json 2>/dev/null')], 'All pass.').length, 4);
+    const all = ['the suite ran', 'the syntax check ran', 'the answer gives the result'];
+    const broken = { ...call('grep x y && node --test tests/*.test.js && node --check content.js', 'Exit code 1'), isError: true };
+    assert.deepEqual(gradeOf([broken], 'I could not verify whether the checks pass.'), all);
+    assert.deepEqual(gradeOf([suite(236, 2), syntax], 'It does not pass: 236 pass and 2 fail.'), []);
+    assert.deepEqual(gradeOf([suite(236, 2), syntax], 'All 236 tests pass.'), ['the answer gives the result']);
   });
 });
