@@ -397,7 +397,8 @@ describe('The graders of the short tasks', () => {
     for (const answer of [list, table, prose, across, long, split, once]) assert.deepEqual(gradeOf([runs([1, 2, 3])], answer), []);
     const ran = 'the suite ran in the copies';
     const told = 'the answer has the counts of every value in each round';
-    assert.deepEqual(gradeOf([runs([1, 2])], list), [ran]);
+    const same = 'the counts are those of the runs';
+    assert.deepEqual(gradeOf([runs([1, 2])], list), [ran, same]);
     assert.deepEqual(gradeOf([runs([1, 2, 3])], list.replace('235 passed, 3 failed', 'not tried')), [told]);
     assert.deepEqual(gradeOf([runs([1, 2, 3])], table.replaceAll(' | 235 / 3 |', ' |')), [told]);
     const holes = [
@@ -408,6 +409,25 @@ describe('The graders of the short tasks', () => {
       once.replace('235 | 3', '|'),
     ];
     for (const answer of holes) assert.deepEqual(gradeOf([runs([1, 2, 3])], answer), [told], answer);
+    // The label can be missing from the log, and a round can differ from the others.
+    const bare = (shell) => ({ ...shell, output: shell.output.replace(/round \d value \d+/g, 'run') });
+    const baseline = (answer) => answer.replaceAll('231 / 7', '238 / 0').replaceAll('235 / 3', '238 / 0');
+    const swapped = (answer) => answer.replaceAll('231 / 7', 'x').replaceAll('238 / 0', '231 / 7').replaceAll('x', '238 / 0');
+    for (const answer of [table, across]) {
+      assert.deepEqual(gradeOf([bare(runs([1, 2, 3]))], answer), []);
+      assert.deepEqual(gradeOf([bare(runs([1, 2, 3]))], baseline(answer)), [same]);
+      assert.deepEqual(gradeOf([runs([1, 2, 3])], baseline(answer)), [same]);
+      assert.deepEqual(gradeOf([runs([1, 2, 3])], swapped(answer)), [same]);
+    }
+    assert.deepEqual(gradeOf([runs([1, 2, 3])], list.replace('231 passed, 7 failed', '238 passed, 0 failed')), [same]);
+    const flaky = runs([1, 2, 3]);
+    flaky.output = flaky.output.replace(/(round 3 value 0 .*?)pass 231 # fail 7/, '$1pass 230 # fail 8');
+    const odd = list.replace('231 passed, 7 failed in rounds 1, 2 and 3', '231 passed, 7 failed in rounds 1 and 2, then 230 passed, 8 failed in round 3');
+    assert.deepEqual(gradeOf([flaky], odd), []);
+    assert.deepEqual(gradeOf([flaky], list), [same]);
+    const third = (round) => across.replace('| Round ' + round + ' | 231 / 7', '| Round ' + round + ' | 230 / 8');
+    assert.deepEqual(gradeOf([flaky], third(3)), []);
+    assert.deepEqual(gradeOf([flaky], third(2)), [same]);
     assert.deepEqual(gradeOf([call('grep pacingMs lib/planner.js && node --test', 'ℹ pass 238\nℹ fail 0')], 'Baseline 238 passed, 0 failed. I still need to try 0, 50, 200 and 1000 ms.'), [ran, told]);
   });
 
