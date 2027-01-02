@@ -104,6 +104,7 @@ describe('The folder a session works in', () => {
     const repo = makeRepo('tree', {
       'content.js': 'old', 'evals/history/run.js': '', 'tests/evals.test.js': '', 'tests/a.test.js': '',
       'docs/reviews/x-1/review.md': 'about evals/history', 'docs/reviews/x-1/repro/r.js': '', 'docs/reviews/x-2/review.md': 'else',
+      'docs/reviews/x-3/review.md': 'check-before-a-pr went from 0 to 5',
     });
     fs.writeFileSync(path.join(repo, 'content.js'), 'new');
     fs.writeFileSync(path.join(repo, 'AGENTS.md'), 'rules');

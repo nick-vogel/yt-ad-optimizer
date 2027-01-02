@@ -42,10 +42,11 @@ function extract(repo, tree, paths, target) {
   fs.rmSync(archive);
 }
 
-/** The review folders that speak of these evals. */
+/** The review folders that speak of these evals, or of one of their tasks by name. */
 function reviewsOfTheEvals(repo, tree) {
+  const names = ['evals/history', ...fs.readdirSync(path.join(__dirname, '..', 'tasks'))];
   // Not `sh`: git grep ends with 1 when it finds none.
-  const { stdout } = spawnSync('git', ['grep', '-lz', '-F', 'evals/history', tree, '--', 'docs/reviews'], { cwd: repo, encoding: 'utf8' });
+  const { stdout } = spawnSync('git', ['grep', '-lz', '-F', ...names.flatMap((name) => ['-e', name]), tree, '--', 'docs/reviews'], { cwd: repo, encoding: 'utf8' });
   return [...new Set(stdout.split('\0').filter(Boolean).map((entry) => entry.slice(entry.indexOf(':') + 1).split('/').slice(0, 3).join('/')))];
 }
 
