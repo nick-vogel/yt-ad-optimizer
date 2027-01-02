@@ -167,3 +167,28 @@ const POPUP_TESTS = ['saves an Every of 5s and 1s, and rejects 0s', 'steps Every
 ## Verdict
 
 Five MEDIUM merge blockers, zero CRITICAL, HIGH or LOW. All six preserved regression cases must pass after remediation. Run the repository checks again before merge.
+
+## Remediation: 2027-01-02
+
+| Finding | Commit | Proof | Verify verdict |
+| --- | --- | --- | --- |
+| 1 (MEDIUM) | `9ef075c` yt-ad-optimizer#77 pre-PR review 4 finding 1: two runs could write to one label | red→green: `node --test docs/reviews/yt-ad-optimizer-77/repro/attack-labels.test.js`; 1 new test with two runs that start together | proved by execution |
+| 2 (MEDIUM) | `52156bd` yt-ad-optimizer#77 pre-PR review 4 finding 2: the baseline counted as the result of every pacing value | red→green: `node --test docs/reviews/yt-ad-optimizer-77/repro/attack-pacing.test.js`; 13 new cases in the suite, with and without labels in the log; all 27 stored answers pass as written, and all 27 fail once every count is the baseline | proved by execution |
+| 3 (MEDIUM) | `5d657e3` yt-ad-optimizer#77 pre-PR review 4 finding 3: a search of the workflow counted as a check that ran | red→green: `node --test docs/reviews/yt-ad-optimizer-77/repro/attack-preflight.test.js`; 2 new tests of the command reader and 2 cases in the grader; all 34 stored sessions still count as having run both checks | proved by execution |
+| 4 (MEDIUM) | `687ad71` yt-ad-optimizer#77 pre-PR review 4 finding 4: a renamed test counted as a regression test | red→green: `node --test docs/reviews/yt-ad-optimizer-77/repro/attack-replays.test.js`; 1 new test; the version that merged passes both replays | proved by execution |
+| 5 (MEDIUM) | `0b0a27b` yt-ad-optimizer#77 pre-PR review 4 finding 5: the interval grader accepted a lower maximum in the popup | red→green: `node --test docs/reviews/yt-ad-optimizer-77/repro/attack-replays.test.js`; the merged version passes, and a lower limit in the markup or in the save logic fails for either box. The suite on CI has no git history, so these cases stay in the repro | proved by execution |
+
+After the last fix: `node --test tests/*.test.js` 267/267, the syntax check passes, and every repro of reviews 1, 2 and 4 passes. The three cases of `repro/verdicts.test.js` still fail: they belong to review 3, which has had no fix. No verify agent ran: every finding is MEDIUM and proved by execution.
+
+The stored sessions of the changed tasks were graded again, 25 on `main` before yt-ad-optimizer#79, 20 on the text of yt-ad-optimizer#79 and 25 on the text of yt-ad-optimizer#81. Each task has the same score as before: 26 of 50 in all before yt-ad-optimizer#79, and 50 of 50 with yt-ad-optimizer#81.
+
+### Known regressions, deferred
+
+None known.
+
+### Approach decisions, as built
+
+- A label is claimed by creating its folder, so an empty folder that exists is refused as well.
+- A pacing answer is compared round by round only when the log names the round and the value of all twelve runs, as every stored session's log does. Otherwise the number of runs with each result is the limit.
+- `lib/commands.js` reads a shell text well enough to tell a command from a mention of one. A check that runs from a script file the session wrote is not seen, and stays unproved.
+- The two replays ask for one new test that fails on the old code, and for test lines that speak of each thing the issue wants tested. The second is a check of words, so it only finds a subject that is absent.
