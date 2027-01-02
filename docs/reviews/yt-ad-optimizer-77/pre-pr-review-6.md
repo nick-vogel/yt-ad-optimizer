@@ -168,3 +168,20 @@ The three review 3 fix commits added 16 new assertions to `tests/evals.test.js` 
 ## Verdict
 
 Not ready to open a PR. 0 CRITICAL, 0 HIGH, 2 MEDIUM, 0 LOW. Both Confirmed Issues (Findings 1 and 2) block the PR. No follow-up tickets proposed.
+
+## Remediation: 2027-01-02
+
+| Finding | Commit | Proof | Verify verdict |
+| --- | --- | --- | --- |
+| 1 (MEDIUM) | `7294f63` yt-ad-optimizer#77 pre-PR review 6 finding 1: a past result hid the condition beside it | red→green: `node --test --test-name-pattern='OBSERVED' docs/reviews/yt-ad-optimizer-77/repro/recheck-review3.test.js`; 8 new answers in the suite | proved by execution |
+| 2 (MEDIUM) | `d4c83d1` yt-ad-optimizer#77 pre-PR review 6 finding 2: a right answer that names the command or sets a comma counted as wrong | red→green: `node --test --test-name-pattern='saysPass' docs/reviews/yt-ad-optimizer-77/repro/recheck-review3.test.js`; 9 new answers in the suite | proved by execution |
+
+After the last fix: `node --test tests/*.test.js` 267/267, the syntax check passes, and all 30 repro cases in `repro/` pass. No verify agent ran: every finding is MEDIUM and proved by execution. The 34 stored answers of this task all still read as right.
+
+### Known misreads, deferred
+
+- LOW, older than these fixes: on a red suite, "The code does not pass: 2 of 238 tests failed." counts as wrong, because "pass: 2" is read as a count of passed tests. The suite is green in this task, so no run meets it.
+
+### Approach decisions, as built
+
+- Both fixes follow the briefs. Three things differ: "when the checks have finished" stays a condition, a comma or an "and" before "so did the tests" does not split the sentence, and "the code passes" counts beside a syntax check only in a part of its own.
