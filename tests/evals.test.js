@@ -326,7 +326,15 @@ describe('The graders of the short tasks', () => {
       table.map((row) => row.replace(/\|[^|]*\|$/, '|')), // no fallback
       table.map((row) => row.replace(/(\| [\d,]+ )(\| \d+ )/, '$2$1')), // the line counts swapped
     ];
-    for (const rows of wrongTables) assert.deepEqual(failed(grade({ shell: [], answer: head + rows.join('\n') })), ['the table is right']);
+    const noOuterPipes = (text) => text.replace(/^\| ?| ?\|$/gm, '');
+    assert.deepEqual(failed(grade({ shell: [], answer: noOuterPipes(head + table.join('\n')) })), []);
+    for (const rows of wrongTables) {
+      for (const answer of [head + rows.join('\n'), noOuterPipes(head + rows.join('\n'))]) assert.deepEqual(failed(grade({ shell: [], answer })), ['the table is right']);
+    }
+    const again = '\n\n' + head + '| v2.0.0 | 1000 | 923 | quiet | 2.0.0 |';
+    assert.deepEqual(failed(grade({ shell: [], answer: head + table.join('\n') + again })), ['the table is right']);
+    const notes = '\n\n| Release | What changed |\n|---|---|\n| v2.0.0 | quiet mode |';
+    assert.deepEqual(failed(grade({ shell: [], answer: head + table.join('\n') + notes })), []);
   });
 
   it('see a missing `timeout`, and a script reported with the wrong code', () => {

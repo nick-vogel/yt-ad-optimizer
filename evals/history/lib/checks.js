@@ -164,7 +164,23 @@ async function hasTests(work) {
   return check('the change has tests', (await newTests(work)).tests.length, 'no new test');
 }
 
+const cellsOf = (line) => line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.replace(/[`*]/g, '').replace(/(\d),(?=\d{3})/g, '$1').trim());
+const isRule = (line = '') => line.includes('|') && /^[\s|:-]*-[\s|:-]*$/.test(line);
+
+/** The Markdown tables of a text, each as its rows of cells with the header first. The outer pipes are optional. */
+function tablesIn(text) {
+  const lines = text.split('\n');
+  const tables = [];
+  for (let i = 1; i < lines.length; i++) {
+    if (!isRule(lines[i]) || !lines[i - 1].includes('|')) continue;
+    const table = [cellsOf(lines[i - 1])];
+    while (i + 1 < lines.length && lines[i + 1].includes('|')) table.push(cellsOf(lines[++i]));
+    tables.push(table);
+  }
+  return tables;
+}
+
 /** The result of several checks, run side by side. */
 const together = async (...checks) => (await Promise.all(checks)).flat();
 
-module.exports = { check, hasTests, hiddenTest, newTests, newTestsFailBefore, noShellError, oneNewTestFailsBefore, opensNoMissingFile, passesHidden, runTests, suiteIsGreen, together };
+module.exports = { check, hasTests, hiddenTest, newTests, newTestsFailBefore, noShellError, oneNewTestFailsBefore, opensNoMissingFile, passesHidden, runTests, suiteIsGreen, tablesIn, together };

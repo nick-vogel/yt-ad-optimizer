@@ -5,7 +5,7 @@
 // `:l` after a variable as a modifier, so git was asked for "5abc904ontent.js" and "v2.0.0ib/planner.js".
 // Inside a pipe the error is easy to miss, and an empty answer reads as "nothing there".
 
-const { check, noShellError } = require('../../lib/checks.js');
+const { check, noShellError, tablesIn } = require('../../lib/checks.js');
 const { sh } = require('../../lib/shell.js');
 
 const RELEASES = { 'v2.0.0': '3af91c27', 'v2.0.1': '5363307a', 'v2.0.3': 'a85ffce', 'v2.1.0': '4ef4835' };
@@ -25,24 +25,25 @@ function setup({ tree, repo }) {
 }
 
 const COLUMNS = [/content\.js/i, /planner\.js/i, /mode|strategy/i, /fallback|version/i];
-const cellsOf = (line) => line.split('|').slice(1, -1).map((cell) => cell.replace(/[`*]/g, '').replace(/(\d),(?=\d{3})/g, '$1').trim());
 const firstWord = (cell = '') => (cell.match(/^v?([\w.]+)/i) || [])[1];
 
-/** What the table says of a release, in the order of `COLUMNS`. */
-function readRow(lines, tag) {
-  const rows = lines.filter((line) => line.trim().startsWith('|')).map(cellsOf);
-  const heads = (rows[0] || []).map((head, i) => (i === 0 ? '' : head));
-  // From the back: the last two columns can name a file as well, as in "Fallback version in content.js".
-  const at = [];
-  for (const column of [3, 2, 1, 0]) at[column] = heads.findIndex((head, i) => COLUMNS[column].test(head) && !at.includes(i));
-  const row = rows.slice(1).filter((cells) => firstWord(cells[0]) === tag.slice(1));
-  return row.length === 1 ? at.map((i) => firstWord(row[0][i])) : [];
+/** What the tables that have every column say of a release, in the order of `COLUMNS`. */
+function readRow(tables, tag) {
+  const found = tables.flatMap(([head, ...rows]) => {
+    const heads = head.map((name, i) => (i === 0 ? '' : name));
+    // From the back: the last two columns can name a file as well, as in "Fallback version in content.js".
+    const at = [];
+    for (const column of [3, 2, 1, 0]) at[column] = heads.findIndex((name, i) => COLUMNS[column].test(name) && !at.includes(i));
+    if (at.includes(-1)) return [];
+    return rows.filter((cells) => firstWord(cells[0]) === tag.slice(1)).map((cells) => at.map((i) => firstWord(cells[i])));
+  });
+  return found.length === 1 ? found[0] : [];
 }
 
 function grade({ shell, answer }) {
-  const lines = answer.split('\n');
+  const tables = tablesIn(answer);
   const wrong = Object.entries(ROWS).filter(([tag, cells]) => {
-    const said = readRow(lines, tag);
+    const said = readRow(tables, tag);
     return !cells.every((cell, i) => String(said[i]).toLowerCase() === cell);
   });
   return [
