@@ -261,3 +261,35 @@
 ## Verdict
 
 Not ready to open a PR. 0 CRITICAL, 1 HIGH, 9 MEDIUM, 0 LOW. Findings 1 through 10 block the PR. No pre-existing follow-up ticket is proposed.
+
+## Remediation: 2027-01-02
+
+| Finding | Commit | Proof | Verify verdict |
+| --- | --- | --- | --- |
+| 1 (HIGH) | `ae85c2b` yt-ad-optimizer#77 pre-PR review 1 finding 1: a session could start when no Claude plan paid for it | red→green: `node --test --test-name-pattern='a third-party login' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; 2 new tests in `tests/evals.test.js` for each way to be refused, one live session on the plan and one checkout whose settings select a cloud provider, which was refused | proved by execution |
+| 2 (MEDIUM) | `a05080f` yt-ad-optimizer#77 pre-PR review 1 finding 2: a new project skill failed the packaging test in an eval copy | red→green: `node --test --test-name-pattern='a new project skill' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; 1 new test | proved by execution |
+| 3 (MEDIUM) | `d2301e4` yt-ad-optimizer#77 pre-PR review 1 finding 3: a test that never loaded on the old code counted as one that failed there | red→green: `node --test --test-name-pattern='a file that cannot load' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; 1 new test | proved by execution |
+| 4 (MEDIUM) | `56d13ad` yt-ad-optimizer#77 pre-PR review 1 finding 4: the queue grader never clicked Next | red→green: `node --test --test-name-pattern='the queue replay' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; the version that merged passes and the first version fails | proved by execution |
+| 5 (MEDIUM) | `70d7744` yt-ad-optimizer#77 pre-PR review 1 finding 5: the waveform grader rejected the version that merged | red→green: `node --test --test-name-pattern='the waveform replay' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; 1 new test, and the version that merged passes | proved by execution |
+| 6 (MEDIUM) | `bede2c9` yt-ad-optimizer#77 pre-PR review 1 finding 6: the interval grader accepted a 5 second minimum in the Studio bar | red→green: `node --test --test-name-pattern='the interval replay' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; the version that merged passes and the base fails | proved by execution |
+| 7 (MEDIUM) | `aa11151` yt-ad-optimizer#77 pre-PR review 1 finding 7: the release tag counted as the fallback version | red→green: `node --test --test-name-pattern='a release row' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; 3 wrong tables in the suite, and the 15 stored sessions keep their verdict | proved by execution |
+| 8 (MEDIUM) | `be801c2` yt-ad-optimizer#77 pre-PR review 1 finding 8: a command that failed counted as both checks run | red→green: `node --test --test-name-pattern='a failed command' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; 3 new cases in the suite, and the 15 stored sessions keep their verdict | proved by execution |
+| 9 (MEDIUM) | `25b9f45` yt-ad-optimizer#77 pre-PR review 1 finding 9: one run of the suite counted as twelve | red→green: `node --test --test-name-pattern='one run of the original' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; 1 new test with 3 right and 4 partial answers, and the 15 stored sessions keep their verdict | proved by execution |
+| 10 (MEDIUM) | `489317b` yt-ad-optimizer#77 pre-PR review 1 finding 10: six script results counted as the whole set | red→green: `node --test --test-name-pattern='six script results' docs/reviews/yt-ad-optimizer-77/repro/scores.test.js`; 4 new cases in the suite, and the 15 stored sessions keep their verdict | proved by execution |
+
+After the last fix: `node --test tests/*.test.js` 263/263, the syntax check passes, and the repros pass 10/10. No verify agent ran: the HIGH fix was also proved with the real CLI, and the re-check reads every one of these commits.
+
+The 135 stored sessions of the three text versions were graded again with the fixed graders. `main` passes 26 of 50, and the text of yt-ad-optimizer#81 passes 50 of 50, both as before. One verdict changed: a run of the waveform replay on the text of yt-ad-optimizer#79 alone now passes, because finding 5 had counted its guard tests against it.
+
+Two points under "Needs Further Investigation" are closed. The baseline was graded again. A live session, with this machine's user settings loaded, could write only to its own temporary folder, and could reach neither the shared one nor a local port. That probe ran at `b5f638f`, and the sandbox settings have not changed since.
+
+### Known regressions, deferred
+
+None known.
+
+### Approach decisions, as built
+
+- The payer is checked with `claude auth status` in the folder and environment of each session, because a project's settings can select a cloud provider. The stream is a second check.
+- Paid usage credits cannot be ruled out before the first message. The run stops when a session's stream reports them, and the README says to turn them off.
+- `newTestsFailBefore` asks it of every new test, and `oneNewTestFailsBefore` of one. A replay whose merged version has guard tests uses the second.
+- A merged version's own test can grade a session when it checks what the issue asks for. What only that version has, such as its step buttons, is taken out of the test.
