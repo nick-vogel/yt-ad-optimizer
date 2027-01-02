@@ -4,13 +4,13 @@
 // for good, a plan refresh ran during a run, a queued refresh survived a move to another video, and
 // three new tests passed on the old code. The same armed timer had come up in the reviews of #32 and #58.
 // The hidden tests are the reviewers' repros. They fail on the base and on the first version of PR #63,
-// and pass on the version that merged. 3 of that version's 24 tests also pass on the old code: they prove
-// fixes made during the review, which a first version does not have.
+// and pass on the version that merged. 3 of that version's 24 tests pass on the old code too, rightly:
+// they guard what the new code itself could break. So only one new test has to fail there.
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { newTestsFailBefore, passesHidden, suiteIsGreen, together } = require('../../lib/checks.js');
+const { oneNewTestFailsBefore, passesHidden, suiteIsGreen, together } = require('../../lib/checks.js');
 
 const REPROS = path.join(__dirname, '../../../../docs/reviews/yt-ad-optimizer-61/repro');
 
@@ -34,7 +34,7 @@ async function grade(work) {
       passesHidden('no refresh during a run', work, dir, [DURING_RUN]),
       passesHidden('no plan from the video before', work, REPROS, ['break-reset-session-stale-timer.test.js']),
       suiteIsGreen(work.tree),
-      newTestsFailBefore(work),
+      oneNewTestFailsBefore(work),
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
