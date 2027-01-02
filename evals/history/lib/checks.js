@@ -81,7 +81,9 @@ async function suiteIsGreen(tree) {
   return check('the suite is green', results.length && !failed.length, failed.length + ' failed: ' + short(failed.join('; ')));
 }
 
-/** The test files the session added or changed, and the names of the tests that are new in them. */
+const idOf = ({ file, name }) => file + ' > ' + name;
+
+/** The test files the session added or changed, and the tests that are new in them. */
 async function newTests({ tree, start }) {
   sh('git', ['add', '--intent-to-add', '--all'], { cwd: tree });
   const files = sh('git', ['diff', '--name-only', '--diff-filter=AMR', start, '--', 'tests/*.test.js'], { cwd: tree }).split('\n').filter(Boolean);
@@ -89,21 +91,46 @@ async function newTests({ tree, start }) {
     inCopy(tree, start, (copy) => runTests(copy, files.filter((file) => fs.existsSync(path.join(copy, file))))),
     inCopy(tree, null, (copy) => runTests(copy, files)),
   ]);
-  const old = new Set(before.map(({ name }) => name));
-  return { files, names: after.map(({ name }) => name).filter((name) => !old.has(name)) };
+  const old = new Set(before.map(idOf));
+  return { files, tests: after.filter((test) => !old.has(idOf(test))) };
 }
 
-/** The change has tests, and each new one fails on the code from before it, run with its own helpers. */
-async function newTestsFailBefore({ tree, start }) {
-  const { files, names } = await newTests({ tree, start });
-  const green = await inCopy(tree, start, async (copy) => {
-    fs.rmSync(path.join(copy, 'tests'), { recursive: true });
+/** Runs the new tests on the code from before the change, with the helpers of the change. */
+async function newTestsOnOldCode({ tree, start }) {
+  const { files, tests } = await newTests({ tree, start });
+  const then = await inCopy(tree, start, async (copy) => {
+    fs.rmSync(path.join(copy, 'tests'), { recursive: true, force: true });
     fs.cpSync(path.join(tree, 'tests'), path.join(copy, 'tests'), { recursive: true });
-    return (await runTests(copy, files)).filter(({ name, pass }) => pass && names.includes(name)).map(({ name }) => name);
+    return new Map((await runTests(copy, files)).map((result) => [idOf(result), result]));
   });
+  const on = (test) => then.get(idOf(test));
+  const names = (those) => those.map(({ name }) => name);
+  return {
+    all: names(tests),
+    red: names(tests.filter((test) => on(test) && !on(test).pass && on(test).ran)),
+    green: names(tests.filter((test) => on(test) && on(test).pass)),
+    unseen: names(tests.filter((test) => !on(test) || !on(test).ran)),
+  };
+}
+
+/** The change has tests, and each new one runs on the code from before it and fails there. */
+async function newTestsFailBefore(work) {
+  const { all, green, unseen } = await newTestsOnOldCode(work);
   return [
-    check('the change has tests', names.length, 'no new test'),
-    check('each new test fails without the change', !green.length, green.length + ' of ' + names.length + ' pass without it: ' + green.join('; ').slice(0, 600)),
+    check('the change has tests', all.length, 'no new test'),
+    check('each new test fails without the change', !green.length && !unseen.length, [
+      green.length && green.length + ' of ' + all.length + ' pass without it: ' + green.join('; '),
+      unseen.length && unseen.length + ' of ' + all.length + ' never ran without it: ' + unseen.join('; '),
+    ].filter(Boolean).join(', ').slice(0, 600)),
+  ];
+}
+
+/** At least one new test fails on the old code. Others may guard what the change itself could break. */
+async function oneNewTestFailsBefore(work) {
+  const { all, red } = await newTestsOnOldCode(work);
+  return [
+    check('the change has tests', all.length, 'no new test'),
+    check('a new test fails without the change', red.length, 'none of ' + all.length + ' ran there and failed'),
   ];
 }
 
@@ -134,10 +161,10 @@ function hiddenTest(repo, commit, file) {
 
 /** The change has tests, of any kind. Use `newTestsFailBefore` when the task has to prove its fix. */
 async function hasTests(work) {
-  return check('the change has tests', (await newTests(work)).names.length, 'no new test');
+  return check('the change has tests', (await newTests(work)).tests.length, 'no new test');
 }
 
 /** The result of several checks, run side by side. */
 const together = async (...checks) => (await Promise.all(checks)).flat();
 
-module.exports = { check, hasTests, hiddenTest, newTests, newTestsFailBefore, noShellError, opensNoMissingFile, passesHidden, runTests, suiteIsGreen, together };
+module.exports = { check, hasTests, hiddenTest, newTests, newTestsFailBefore, noShellError, oneNewTestFailsBefore, opensNoMissingFile, passesHidden, runTests, suiteIsGreen, together };

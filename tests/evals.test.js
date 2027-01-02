@@ -13,7 +13,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { sessionArgs, sessionEnv, sessionSettings } = require('../evals/history/lib/session.js');
 const { readTranscript } = require('../evals/history/lib/transcript.js');
 const { buildTemplate, commitAll } = require('../evals/history/lib/template.js');
-const { newTestsFailBefore, passesHidden, suiteIsGreen } = require('../evals/history/lib/checks.js');
+const { newTestsFailBefore, oneNewTestFailsBefore, passesHidden, suiteIsGreen } = require('../evals/history/lib/checks.js');
 const { sh } = require('../evals/history/lib/shell.js');
 
 const RUN = path.join(__dirname, '../evals/history/run.js');
@@ -268,6 +268,27 @@ describe('The checks of a session\'s work', { concurrency: true }, () => {
     const [, red] = await newTestsFailBefore({ tree: copy, start });
     assert.equal(red.pass, false);
     assert.match(red.detail, /1 of 2 pass without it: takes 20/);
+  });
+
+  it('do not count a test that could not load on the old code as one that failed there', async () => {
+    const copy = path.join(root, 'work-4');
+    fs.cpSync(tree, copy, { recursive: true });
+    fs.writeFileSync(path.join(copy, 'lib/b.js'), 'module.exports = 1;\n');
+    const file = "const b = require('../lib/b.js');\nrequire('node:test').it('b is 1', () => { require('node:assert').equal(b, 1); });\n";
+    fs.writeFileSync(path.join(copy, 'tests/b.test.js'), file);
+    const [, each] = await newTestsFailBefore({ tree: copy, start });
+    assert.equal(each.pass, false);
+    assert.match(each.detail, /1 of 2 never ran without it: b is 1/);
+    assert.deepEqual((await oneNewTestFailsBefore({ tree: copy, start })).map(({ pass }) => pass), [true, true]);
+    fs.writeFileSync(path.join(copy, 'tests/a.test.js'), test('takes 15', 'ok(15)'));
+    assert.deepEqual((await oneNewTestFailsBefore({ tree: copy, start })).map(({ pass }) => pass), [true, false]);
+  });
+
+  it('let a guard pass on the old code beside a test that fails there', async () => {
+    const copy = path.join(root, 'work-5');
+    fs.cpSync(tree, copy, { recursive: true });
+    fs.writeFileSync(path.join(copy, 'tests/b.test.js'), test('takes 20', 'ok(20)'));
+    assert.deepEqual((await oneNewTestFailsBefore({ tree: copy, start })).map(({ pass }) => pass), [true, true]);
   });
 
   it('run hidden tests against the work, and fail when none ran', async () => {
