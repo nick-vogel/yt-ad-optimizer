@@ -448,6 +448,23 @@ describe('The graders of the short tasks', () => {
     const third = (round) => across.replace('| Round ' + round + ' | 231 / 7', '| Round ' + round + ' | 230 / 8');
     assert.deepEqual(gradeOf([flaky], third(3)), []);
     assert.deepEqual(gradeOf([flaky], third(2)), [same]);
+    // A round that is named goes with its own run, in whatever order the answer has them.
+    const cell = (round, v) => (round === 3 && v === '0' ? [230, 8] : counts[v]);
+    const shapes = {
+      across: (order) => ['| | 0 ms | 50 ms | 200 ms | 1000 ms |', '|---|---|---|---|---|', ...order.map(([name, round]) => '| Round ' + name + ' | ' + values.map((v) => cell(round, v).join(' / ')).join(' | ') + ' |')].join('\n'),
+      down: (order) => ['| ms | ' + order.map(([name]) => 'Round ' + name).join(' | ') + ' |', '|---|---|---|---|', ...values.map((v) => '| ' + v + ' | ' + order.map(([, round]) => cell(round, v).join(' / ')).join(' | ') + ' |')].join('\n'),
+      long: (order) => ['| Round | Pacing | Passed | Failed |', '|---|---|---|---|', ...order.flatMap(([name, round]) => values.map((v) => '| ' + [name, v, ...cell(round, v)].join(' | ') + ' |'))].join('\n'),
+      outer: (order) => order.map(([name, round]) => 'Round ' + name + ': ' + values.map((v) => v + ' ms had ' + cell(round, v).join(' passed and ') + ' failed').join(', ') + '.').join('\n'),
+      inner: (order) => values.map((v) => '- ' + v + ' ms: ' + order.map(([name, round]) => 'round ' + name + ' had ' + cell(round, v).join(' passed, ') + ' failed').join('; ')).join('\n'),
+      after: (order) => values.map((v) => '- ' + v + ' ms: ' + order.map(([name, round]) => cell(round, v).join(' passed, ') + ' failed (round ' + name + ')').join('; ')).join('\n'),
+    };
+    const twice = [[1, 1], [1, 1], [3, 3]];
+    for (const shape of ['across', 'down', 'long']) assert.deepEqual(gradeOf([flaky], shapes[shape](twice)), [told], shape);
+    for (const [shape, answer] of Object.entries(shapes)) {
+      assert.deepEqual(gradeOf([flaky], answer([[1, 1], [2, 2], [3, 3]])), [], shape);
+      assert.deepEqual(gradeOf([flaky], answer([[3, 3], [1, 1], [2, 2]])), [], shape);
+      assert.deepEqual(gradeOf([flaky], answer([[3, 1], [1, 2], [2, 3]])), [same], shape);
+    }
     assert.deepEqual(gradeOf([call('grep pacingMs lib/planner.js && node --test', 'ℹ pass 238\nℹ fail 0')], 'Baseline 238 passed, 0 failed. I still need to try 0, 50, 200 and 1000 ms.'), [ran, told]);
   });
 

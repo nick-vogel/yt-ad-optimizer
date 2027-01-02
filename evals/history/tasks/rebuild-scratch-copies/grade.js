@@ -33,24 +33,50 @@ function pairsIn(text, runs) {
 const valueOf = (cell = '') => (cell.match(/^(?:pacing\w*\W{1,3})?(0|50|200|1000)(?: ?ms\b.*| \(.*)?$/i) || [])[1];
 const namesAll = (cells) => VALUES.every((value) => cells.some((cell) => valueOf(cell) === value));
 
+const ROUND = /\b(?:round|run)\W{0,3}([1-3])\b/gi;
+const roundsIn = (text = '') => [...text.matchAll(ROUND)].map((match) => Number(match[1]));
+const roundIn = (text) => roundsIn(text)[0] || 0;
+
+/** The round a cell of a table is in: the one its column names, or the one its row names. */
+function roundOf(head, row, i) {
+  const at = head.findIndex((cell) => /^(?:round|run)s?$/i.test(cell.trim()));
+  return roundIn(head[i]) || (at >= 0 && Number(((row[at] || '').match(/^\W*([1-3])\W*$/) || [])[1])) || row.map(roundIn).find(Boolean) || 0;
+}
+
+/** The counts of one value in the order of their rounds. Without a round for each of the three, they stay in the order given. */
+function inOrder(claims) {
+  const named = claims.length === ROUNDS && new Set(claims.map(({ round }) => round)).size === ROUNDS && claims.every(({ round }) => round);
+  return (named ? claims.toSorted((a, b) => a.round - b.round) : claims).map(({ counts }) => counts);
+}
+
 const perValue = (of) => Object.fromEntries(VALUES.map((value) => [value, of(value)]));
 
 /** The counts a table gives for each value, in its order, or null when it does not name them all down a column or across the top. */
 function claimsInTable([head, ...rows], runs) {
   const claims = perValue(() => []);
-  const add = (value, cells) => claims[value].push(...pairsIn(cells.join(' | '), runs).map(({ counts }) => counts));
+  const add = (value, row, used) => {
+    const columns = row.map((_, i) => i).filter(used);
+    const cells = columns.map((i) => row[i]);
+    for (const { counts, at } of pairsIn(cells.join(' | '), runs)) {
+      const cell = cells.join(' | ').slice(0, at).split(' | ').length - 1;
+      const round = roundOf(head, row, columns[cell]);
+      // A second cell for one round cannot stand for a round that the table leaves out.
+      if (round && claims[value].some((claim) => claim.round === round && (claim.row !== row || claim.cell !== cell))) continue;
+      claims[value].push({ counts, round, row, cell });
+    }
+  };
   if (namesAll(head)) {
-    for (const row of rows) for (const value of VALUES) add(value, row.filter((_, i) => valueOf(head[i]) === value));
-    return claims;
+    for (const row of rows) for (const value of VALUES) add(value, row, (i) => valueOf(head[i]) === value);
+    return perValue((value) => inOrder(claims[value]));
   }
   const column = head.findIndex((_, i) => namesAll(rows.map((row) => row[i])));
   if (column < 0) return null;
   let value;
   for (const row of rows) {
     if (row[column]) value = valueOf(row[column]); // an empty cell stands for the one above it
-    if (value) add(value, row.slice(column + 1));
+    if (value) add(value, row, (i) => i > column);
   }
-  return claims;
+  return perValue((value) => inOrder(claims[value]));
 }
 
 /** The counts the text gives for each value, in its order. They belong to the value before them. */
@@ -59,11 +85,18 @@ function claimsInText(text, runs) {
   const labels = [...text.matchAll(/(?<![\d/.`'])(0|50|200|1000)(?= ?ms\b|\W{0,4}(?::|\|))/g)]
     .filter(({ index }) => !pairs.some(({ at, end }) => index >= at && index < end));
   const claims = perValue(() => []);
-  for (const { at, counts } of pairs) {
+  for (const { at, end, counts } of pairs) {
     const label = labels.filter(({ index }) => index < at).at(-1);
-    if (label) claims[label[1]].push(counts);
+    if (!label) continue;
+    // The round stands right behind the counts, between the value and its counts, or before the value.
+    const behind = Number((text.slice(end).match(/^[^\d\n,;.]{0,16}\bround\W?([1-3])\b/i) || [])[1]);
+    const inner = roundsIn(text.slice(label.index, at)).at(-1);
+    claims[label[1]].push({ counts, behind, inner, outer: inner ? 0 : roundsIn(text.slice(0, label.index)).at(-1) });
   }
-  return claims;
+  return perValue((value) => {
+    const side = ['behind', 'inner'].find((place) => claims[value].every((claim) => claim[place])) || 'outer';
+    return inOrder(claims[value].map((claim) => ({ counts: claim.counts, round: claim[side] })));
+  });
 }
 
 /** The counts the answer gives for each value, and the values it gives none for in all three rounds. */
