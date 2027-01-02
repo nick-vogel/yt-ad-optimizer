@@ -74,7 +74,6 @@ if (!/^\w[\w.-]*$/.test(values.label)) refuse('--label is one folder name');
 if (!values.out) refuse('--out <dir> names a folder for the rows and the streams');
 const out = path.join(path.resolve(values.out), values.label);
 if (isInRepo(out)) refuse('--out is inside this repository, and a stream is private');
-if (fs.existsSync(path.join(out, 'rows.jsonl'))) refuse(out + ' holds a run. Pick another --label');
 
 const ids = values.task ? [...new Set(values.task)]
   : fs.readdirSync(values.tasks, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => name).sort();
@@ -84,7 +83,14 @@ const tasks = ids.map((id) => {
   return { id, prompt: fs.readFileSync(path.join(dir, 'prompt.md'), 'utf8'), ...require(path.join(dir, 'grade.js')) };
 });
 
-fs.mkdirSync(out, { recursive: true });
+fs.mkdirSync(path.dirname(out), { recursive: true });
+try {
+  // Not recursive, so of two runs that start at the same moment only one gets the folder.
+  fs.mkdirSync(out);
+} catch (error) {
+  if (error.code !== 'EEXIST') throw error;
+  refuse(out + ' already exists. Pick another --label');
+}
 const scratch = real(fs.mkdtempSync(path.join(os.tmpdir(), 'mrm-evals-')));
 // `sessionSettings` closes ~/.t3 whole, and it can hold a hundred worktrees.
 const closed = [...new Set([repo, gitDir, ...checkouts.filter((folder) => !isIn(path.join(real(os.homedir()), '.t3'), folder)), real(out)])];

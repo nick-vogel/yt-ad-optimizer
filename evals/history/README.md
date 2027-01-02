@@ -14,7 +14,7 @@ node evals/history/run.js --out ~/mid-roll-evals --label before
 - It runs the working tree as it is, uncommitted edits included. Edit `AGENTS.md`, a skill or a script, run it again with `--label after`, and compare the two.
 - `--task <id>` picks tasks, `--trials` sets the runs of each (3), and `--jobs` how many sessions run at once (3). `--arm <commit>` runs a commit in place of the working tree.
 - `--append-system-prompt-file <file>` adds to the system prompt. `--no-user` leaves out your own `~/.claude` settings, instructions, hooks and skills, which load by default because real sessions have them. A score depends on them, so compare runs from one machine only.
-- `<out>/<label>/rows.jsonl` holds a row for each run, `<task>-<trial>.jsonl` its stream and `<task>-<trial>.diff` its work. A stream can quote what the session read on your machine, so `--out` has to be outside the repository.
+- `<out>/<label>/rows.jsonl` holds a row for each run, `<task>-<trial>.jsonl` its stream and `<task>-<trial>.diff` its work. A stream can quote what the session read on your machine, so `--out` has to be outside the repository. A label belongs to one run: pick a new one after a run that was stopped as well.
 
 A few runs of a task are a direction, not a measurement: with 3 trials, 1/3 and 3/3 can come from the same agent.
 

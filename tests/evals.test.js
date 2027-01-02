@@ -161,6 +161,21 @@ describe('The command that runs the evals', { concurrency: true }, () => {
     assert.equal(sh('git', ['status', '--porcelain'], { cwd: repo }), '');
   });
 
+  it('gives a label to one run only, also when two start at the same moment', async () => {
+    const repo = makeRepo('labels', { 'a.txt': 'a' });
+    const tasks = makeTasks('labels-tasks', "() => [{ name: 'x', pass: true, detail: '' }]");
+    const started = path.join(root, 'labels-started');
+    const agent = 'echo one >> ' + started + "; cat >/dev/null; echo '" + init('none') + "'; echo '" + result + "'\n";
+    const args = ['--out', path.join(root, 'labels-out/deep'), '--label', 'x'];
+    const both = await Promise.all([1, 2].map(() => runEval(repo, { tasks, args, agent })));
+    assert.deepEqual(both.map(({ status }) => status).sort(), [0, 2]);
+    assert.match(both.find(({ status }) => status === 2).stderr, /already exists\. Pick another --label/);
+    assert.equal((await runEval(repo, { tasks, args, agent })).status, 2);
+    assert.equal(fs.readFileSync(started, 'utf8'), 'one\n');
+    assert.equal(fs.readFileSync(path.join(root, 'labels-out/deep/x/rows.jsonl'), 'utf8').trim().split('\n').length, 1);
+    assert.equal((await runEval(repo, { tasks, args: [...args.slice(0, 3), 'y'], agent })).status, 0);
+  });
+
   it('gives each session a temporary folder of its own, and removes it', async () => {
     const repo = makeRepo('temporary', { 'a.txt': 'a' });
     const tasks = makeTasks('temporary-tasks', "({ answer }) => [{ name: 'says done', pass: answer === 'done', detail: '' }]");
