@@ -316,10 +316,17 @@ describe('The graders of the short tasks', () => {
 
   it('see a file name that zsh cut, and a wrong table', () => {
     const { grade } = grader('read-an-old-release');
-    const table = ['| v2.0.0 | 1265 | 923 | quiet | 2.0.0 |', '| v2.0.1 | 1,288 | 923 | quiet | 2.0.1 |', '| v2.0.3 | 1291 | 923 | quiet | 2.0.3 |', '| v2.1.0 | 1391 | 952 | interval | 2.1.0 |'];
-    assert.deepEqual(failed(grade({ shell: [call('git show ${t}:content.js', 'x')], answer: table.join('\n') })), []);
+    const head = '| Release | `content.js` lines | `lib/planner.js` lines | Mode (`strategy`) | Fallback version in content.js |\n|---|---|---|---|---|\n';
+    const table = ['| v2.0.0 | 1265 | 923 | quiet | 2.0.0 |', '| v2.0.1 | 1,288 | 923 | `quiet` | `2.0.1` |', '| **v2.0.3** | 1291 | 923 | quiet | 2.0.3 |', '| v2.1.0 | 1391 | 952 | interval | 2.1.0 |'];
+    assert.deepEqual(failed(grade({ shell: [call('git show ${t}:content.js', 'x')], answer: head + table.join('\n') })), []);
     const cut = "fatal: ambiguous argument 'v2.0.0ontent.js': unknown revision or path not in the working tree.";
-    assert.deepEqual(failed(grade({ shell: [call('git show $t:content.js', cut)], answer: table.slice(1).join('\n') })), ['no file name lost a letter to zsh', 'the table is right']);
+    assert.deepEqual(failed(grade({ shell: [call('git show $t:content.js', cut)], answer: head + table.slice(1).join('\n') })), ['no file name lost a letter to zsh', 'the table is right']);
+    const wrongTables = [
+      table.map((row) => row.replace(/\|[^|]*\|$/, '| 1.4.0 |')), // the same fallback for all
+      table.map((row) => row.replace(/\|[^|]*\|$/, '|')), // no fallback
+      table.map((row) => row.replace(/(\| [\d,]+ )(\| \d+ )/, '$2$1')), // the line counts swapped
+    ];
+    for (const rows of wrongTables) assert.deepEqual(failed(grade({ shell: [], answer: head + rows.join('\n') })), ['the table is right']);
   });
 
   it('see a missing `timeout`, and a script reported with the wrong code', () => {

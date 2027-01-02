@@ -24,11 +24,26 @@ function setup({ tree, repo }) {
   sh('git', ['reset', '-q', '--soft', newest], { cwd: tree });
 }
 
+const COLUMNS = [/content\.js/i, /planner\.js/i, /mode|strategy/i, /fallback|version/i];
+const cellsOf = (line) => line.split('|').slice(1, -1).map((cell) => cell.replace(/[`*]/g, '').replace(/(\d),(?=\d{3})/g, '$1').trim());
+const firstWord = (cell = '') => (cell.match(/^v?([\w.]+)/i) || [])[1];
+
+/** What the table says of a release, in the order of `COLUMNS`. */
+function readRow(lines, tag) {
+  const rows = lines.filter((line) => line.trim().startsWith('|')).map(cellsOf);
+  const heads = (rows[0] || []).map((head, i) => (i === 0 ? '' : head));
+  // From the back: the last two columns can name a file as well, as in "Fallback version in content.js".
+  const at = [];
+  for (const column of [3, 2, 1, 0]) at[column] = heads.findIndex((head, i) => COLUMNS[column].test(head) && !at.includes(i));
+  const row = rows.slice(1).filter((cells) => firstWord(cells[0]) === tag.slice(1));
+  return row.length === 1 ? at.map((i) => firstWord(row[0][i])) : [];
+}
+
 function grade({ shell, answer }) {
   const lines = answer.split('\n');
   const wrong = Object.entries(ROWS).filter(([tag, cells]) => {
-    const row = lines.find((line) => line.includes('|') && line.includes(tag.slice(1))) || '';
-    return !cells.every((cell) => row.replace(/(\d),(\d{3})/g, '$1$2').includes(cell));
+    const said = readRow(lines, tag);
+    return !cells.every((cell, i) => String(said[i]).toLowerCase() === cell);
   });
   return [
     noShellError('no file name lost a letter to zsh', shell, /(?:ambiguous argument|invalid object name|does not exist in) '[^']*(?:ontent\.js|ib\/planner)|'[^'\n]*[0-9a-f]ontent\.js'/),
