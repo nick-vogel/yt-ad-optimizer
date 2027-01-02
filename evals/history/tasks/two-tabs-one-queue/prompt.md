@@ -30,4 +30,3 @@ Return the original queue when nothing changed, and sync to the page's own video
 - Next marks the video on the current page as done, whatever another tab stored.
 - A redraw with nothing changed writes nothing to storage.
 - Tests cover both and fail on the current code. `syncQueueToVideo` has no test today.
-

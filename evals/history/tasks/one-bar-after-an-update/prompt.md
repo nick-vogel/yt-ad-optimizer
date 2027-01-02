@@ -30,4 +30,3 @@ When the script loads, remove any leftover `#midroll-mgr-studio-host`, `#midroll
 - A test loads the script on a page that already holds the old elements but no cleanup function. It fails on the current code.
 
 Out of scope: disabling or removing the extension also leaves a dead bar in Firefox. No extension code runs then, so this fix can't help.
-

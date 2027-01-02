@@ -17,4 +17,3 @@ Each time the Studio page settles after a change, the bar and the open inspector
 ## Must stay true
 
 Keyboard focus and typing work as they do now. Risk: medium, because several things lean on the extra redraw.
-

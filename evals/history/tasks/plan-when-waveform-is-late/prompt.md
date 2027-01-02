@@ -19,4 +19,3 @@ Seen on a fake Studio page with a waveform that arrives after 10 seconds. I don'
 ## Must stay true
 
 Intervals and Cleanup need no waveform and start no check. A panel that Studio reuses for another video never shows a plan for the wrong one. Risk: low to medium.
-

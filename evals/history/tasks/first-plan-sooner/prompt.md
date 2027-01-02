@@ -17,4 +17,3 @@ Skipping it alone can backfire. When Studio's waveform isn't there yet, the page
 ## Must stay true
 
 Same ad placements, and no more plans per editor open than now. (Corrected: this first said one plan, but main already builds two or more.) Risk: low to medium, because it changes when the first plan is built.
-
