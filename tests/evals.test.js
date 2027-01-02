@@ -38,10 +38,18 @@ function makeRepo(name, files) {
 const init = (source) => JSON.stringify({ type: 'system', subtype: 'init', apiKeySource: source, claude_code_version: '0.0.0' });
 const result = JSON.stringify({ type: 'result', subtype: 'success', result: 'done', usage: { output_tokens: 7 } });
 
-/** Runs the command in a small repository, with a shell script in place of `claude`. */
-function runEval(repo, { agent, args = [], tasks }) {
+const PLAN = { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max', email: 'someone@example.com' };
+
+/** A shell script in place of `claude`, which answers `auth status` too. */
+function makeAgent(agent, status = JSON.stringify(PLAN)) {
   const command = path.join(root, 'agent-' + Math.random().toString(36).slice(2));
-  fs.writeFileSync(command, '#!/bin/sh\n' + agent, { mode: 0o755 });
+  fs.writeFileSync(command, '#!/bin/sh\nif [ "$1 $2" = "auth status" ]; then echo \'' + status + "'; exit 0; fi\n" + agent, { mode: 0o755 });
+  return command;
+}
+
+/** Runs the command in a small repository. */
+function runEval(repo, { agent, status, args = [], tasks }) {
+  const command = makeAgent(agent, status);
   return new Promise((resolve) => {
     execFile(process.execPath, [RUN, '--agent', command, '--tasks', tasks, '--trials', '1', ...args], { cwd: repo, timeout: 60000 },
       (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }));
@@ -172,6 +180,40 @@ describe('The command that runs the evals', { concurrency: true }, () => {
     assert.ok(Date.now() - began < 40000);
   });
 
+  it('starts nothing when the CLI says that no Claude plan would pay', async () => {
+    const repo = makeRepo('unpaid', { 'a.txt': 'a' });
+    const tasks = makeTasks('unpaid-tasks', "() => [{ name: 'x', pass: true, detail: '' }]");
+    const started = path.join(root, 'unpaid-started');
+    const agent = 'touch ' + started + "; echo '" + init('none') + "'; echo '" + result + "'\n";
+    const answers = [{ authMethod: 'third_party', apiProvider: 'bedrock' }, { loggedIn: false }, { apiKeySource: 'ANTHROPIC_API_KEY' }, { subscriptionType: null }];
+    for (const [i, status] of [...answers.map((part) => JSON.stringify({ ...PLAN, ...part })), 'not json', ''].entries()) {
+      const out = path.join(root, 'unpaid-out-' + i);
+      const { status: code, stderr } = await runEval(repo, { tasks, args: ['--out', out], agent, status });
+      assert.equal(code, 1, status);
+      assert.match(stderr, /would not pay for it|did not say who pays/);
+      assert.doesNotMatch(stderr, /someone@example/);
+      assert.equal(fs.existsSync(started), false);
+      assert.equal(fs.existsSync(path.join(out, 'run/rows.jsonl')), false);
+    }
+  });
+
+  it('stops when a session uses paid credits, or never says who pays', async () => {
+    const repo = makeRepo('credits', { 'a.txt': 'a' });
+    const tasks = makeTasks('credits-tasks', "() => [{ name: 'x', pass: true, detail: '' }]");
+    const overage = JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { isUsingOverage: true } });
+    const half = init('none');
+    const cases = [
+      ["echo '" + init('none') + "'; echo '" + overage + "'; sleep 50\n", /billed to usage credits/],
+      ["echo '" + result + "'\n", /never said who pays/],
+      ["printf '%s' '" + half.slice(0, 30) + "'; sleep 1; echo '" + half.slice(30) + "'; echo '" + overage + "'; sleep 50\n", /billed to usage credits/],
+    ];
+    await Promise.all(cases.map(async ([agent, message], i) => {
+      const { status, stderr } = await runEval(repo, { tasks, args: ['--out', path.join(root, 'credits-out-' + i)], agent });
+      assert.equal(status, 1);
+      assert.match(stderr, message);
+    }));
+  });
+
   it('refuses results inside the repository, also through a link', async () => {
     const repo = makeRepo('inside', { 'a.txt': 'a' });
     const tasks = makeTasks('inside-tasks', '() => []');
@@ -186,8 +228,7 @@ describe('The command that runs the evals', { concurrency: true }, () => {
   it('ends what a session left running when the run is stopped', async () => {
     const repo = makeRepo('stopped', { 'a.txt': 'a' });
     const pidFile = path.join(root, 'pid');
-    const command = path.join(root, 'agent-stopped');
-    fs.writeFileSync(command, "#!/bin/sh\necho '" + init('none') + "'\nsleep 300 &\necho $! > " + pidFile + '\nwait\n', { mode: 0o755 });
+    const command = makeAgent("echo '" + init('none') + "'\nsleep 300 &\necho $! > " + pidFile + '\nwait\n');
     const run = spawn(process.execPath, [RUN, '--agent', command, '--tasks', makeTasks('stopped-tasks', '() => []'), '--trials', '1', '--out', path.join(root, 'stopped-out')], { cwd: repo, stdio: 'ignore' });
     const ended = new Promise((resolve) => run.on('exit', resolve));
     while (!fs.existsSync(pidFile) || !fs.readFileSync(pidFile, 'utf8').trim()) await sleep(50);

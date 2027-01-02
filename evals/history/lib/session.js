@@ -2,7 +2,7 @@
 
 // Runs one headless Claude Code session on the signed-in plan, inside a fence, and ends all it started.
 
-const { spawn, spawnSync } = require('node:child_process');
+const { execFile, spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -163,21 +163,48 @@ async function stopSessions() {
   await Promise.all([...running.values()].map(({ ended }) => ended));
 }
 
-/** Who pays for the session, from the first event of its stream, or undefined before that event. */
-function paidByOf(stream) {
-  const line = stream.split('\n').find((text) => text.includes('"subtype":"init"'));
-  if (!line) return undefined;
+/**
+ * Throws unless the CLI says, before anything starts, that the signed-in Claude plan pays in this folder.
+ * The first event of a session cannot tell: it says "none" for a cloud provider too.
+ */
+async function requirePlan({ command, cwd, env }) {
+  const { error, stdout } = await new Promise((resolve) => {
+    execFile(command, ['auth', 'status'], { cwd, env, timeout: 30000 }, (failed, out) => resolve({ error: failed, stdout: out }));
+  });
+  let status;
   try {
-    return JSON.parse(line).apiKeySource || 'an unnamed source';
+    status = JSON.parse(stdout);
   } catch (_) {
-    return undefined; // the rest of the line has not come yet
+    throw new Error('`claude auth status` did not say who pays' + (error ? ': ' + error.message.split('\n')[0] : ''));
   }
+  const { loggedIn, authMethod, apiProvider, apiKeySource = 'none', subscriptionType } = status;
+  if (error || loggedIn !== true || authMethod !== 'claude.ai' || apiProvider !== 'firstParty' || apiKeySource !== 'none' || !subscriptionType) {
+    // Not the whole status: it holds the address of the account.
+    throw new Error('no session started, because a signed-in Claude plan would not pay for it: '
+      + JSON.stringify({ loggedIn, authMethod, apiProvider, apiKeySource, subscriptionType }));
+  }
+}
+
+/** What one line of a stream says about the payer: 'plan', another payer, or undefined. */
+function payerIn(line) {
+  if (!/"init"|"rate_limit_event"/.test(line)) return undefined;
+  let event;
+  try {
+    event = JSON.parse(line);
+  } catch (_) {
+    return undefined;
+  }
+  if (event.type === 'system' && event.subtype === 'init') {
+    return event.apiKeySource === 'none' ? 'plan' : event.apiKeySource || 'an unnamed source';
+  }
+  if (event.type === 'rate_limit_event' && event.rate_limit_info && event.rate_limit_info.isUsingOverage) return 'usage credits';
+  return undefined;
 }
 
 /**
  * Runs one session in `cwd`, a folder of its own, since what works in there ends with the session.
  * Answers its stream, or undefined when `stopSessions` ended it. Throws, and stops every other
- * session, as soon as the stream says that anything but the signed-in plan pays for it.
+ * session, when anything but the signed-in plan pays for it or the stream never says who does.
  */
 async function runSession({ command = 'claude', args, cwd, prompt, minutes }) {
   if (stopping) return undefined;
@@ -187,6 +214,17 @@ async function runSession({ command = 'claude', args, cwd, prompt, minutes }) {
   // the same name there read or delete each other's work. Short, because a socket's path has a limit.
   const temporary = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/private/tmp' : os.tmpdir(), 'mrm-'));
   const env = { ...sessionEnv(), SESSION_FOLDER: tree, TMPDIR: temporary, CLAUDE_CODE_TMPDIR: temporary };
+  const removeTemporary = () => fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 5 });
+  try {
+    await requirePlan({ command, cwd, env });
+  } catch (error) {
+    removeTemporary();
+    throw error;
+  }
+  if (stopping) {
+    removeTemporary();
+    return undefined;
+  }
   const child = spawn(command, args, {
     cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true,
   });
@@ -196,19 +234,24 @@ async function runSession({ command = 'claude', args, cwd, prompt, minutes }) {
   child.on('exit', () => { end(child, tree); });
   const ended = Promise.race([failure, closed.then(() => end(child, tree))]).finally(() => {
     running.delete(child);
-    fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 5 });
+    removeTemporary();
   });
   running.set(child, { tree, ended });
   let stream = '';
   let stderr = '';
   let paidBy;
+  let readTo = 0;
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; end(child, tree); }, minutes * 60000);
   child.stdout.setEncoding('utf8').on('data', (chunk) => {
     stream += chunk;
-    if (paidBy !== undefined) return;
-    paidBy = paidByOf(stream);
-    if (paidBy !== undefined && paidBy !== 'none') stopSessions();
+    // Whole lines only: a chunk can end inside one.
+    for (let end = stream.indexOf('\n', readTo); end !== -1; end = stream.indexOf('\n', readTo)) {
+      const payer = payerIn(stream.slice(readTo, end));
+      readTo = end + 1;
+      if (payer && (!paidBy || paidBy === 'plan')) paidBy = payer;
+    }
+    if (paidBy && paidBy !== 'plan') stopSessions();
   });
   child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
   child.stdin.on('error', () => {});
@@ -216,8 +259,9 @@ async function runSession({ command = 'claude', args, cwd, prompt, minutes }) {
   const error = await ended;
   clearTimeout(timer);
   if (error) throw error;
-  if (paidBy !== undefined && paidBy !== 'none') throw new Error('the session was billed to ' + paidBy + ', not to the plan');
+  if (paidBy && paidBy !== 'plan') throw new Error('the session was billed to ' + paidBy + ', not to the plan');
   if (stopping) return undefined;
+  if (!paidBy) throw new Error('the session never said who pays: ' + (stderr || stream).slice(0, 300));
   return { stream, stderr, timedOut, seconds: Math.round((Date.now() - began) / 1000) };
 }
 

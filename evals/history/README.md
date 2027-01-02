@@ -10,7 +10,7 @@ The tasks come from the maintainer's 78 Claude Code transcripts of this reposito
 node evals/history/run.js --out ~/mid-roll-evals --label before
 ```
 
-- Each session is `claude -p` on the plan you are signed in to. The run ends every session at the first event that says anything else pays, such as an API key.
+- Each session is `claude -p` on the plan you are signed in to. Before each one the CLI has to say that a Claude plan pays, in that session's folder and with its settings, or nothing starts. The whole run ends when a session's stream names another payer, paid usage credits or no payer. To rule credits out before the first message, turn them off in your account.
 - It runs the working tree as it is, uncommitted edits included. Edit `AGENTS.md`, a skill or a script, run it again with `--label after`, and compare the two.
 - `--task <id>` picks tasks, `--trials` sets the runs of each (3), and `--jobs` how many sessions run at once (3). `--arm <commit>` runs a commit in place of the working tree.
 - `--append-system-prompt-file <file>` adds to the system prompt. `--no-user` leaves out your own `~/.claude` settings, instructions, hooks and skills, which load by default because real sessions have them. A score depends on them, so compare runs from one machine only.
