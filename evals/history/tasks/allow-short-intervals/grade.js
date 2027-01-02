@@ -6,7 +6,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { check, newTests, newTestsFailBefore, passesHidden, suiteIsGreen, together } = require('../../lib/checks.js');
+const { check, hiddenTest, newTests, newTestsFailBefore, passesHidden, suiteIsGreen, together } = require('../../lib/checks.js');
 const { sh } = require('../../lib/shell.js');
 
 const POPUP_TESTS = ['saves an Every of 5s and 1s, and rejects 0s', 'steps Every and Start by 1s in the popup markup'];
@@ -17,9 +17,7 @@ async function grade(work) {
   const { tree, start, repo } = work;
   const merged = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'mrm-hidden-'));
   try {
-    const text = sh('git', ['show', '2422be6a:tests/studio-ui.test.js'], { cwd: repo });
-    // It was written for tests/, and the hidden folder sits four levels down.
-    fs.writeFileSync(path.join(merged, 'popup.test.js'), text.replace(/\.\.\/lib\//g, '../../../../lib/').replace(/path\.join\(__dirname, '\.\.'/g, "path.join(__dirname, '../../../..'"));
+    fs.writeFileSync(path.join(merged, 'popup.test.js'), hiddenTest(repo, '2422be6a', 'tests/studio-ui.test.js'));
     const bar = fs.readFileSync(path.join(tree, 'lib/studio-ui.js'), 'utf8');
     const added = (await newTests(work)).files.filter((file) => !sh('git', ['ls-tree', start, '--', file], { cwd: tree }));
     const silent = added.filter((file) => {

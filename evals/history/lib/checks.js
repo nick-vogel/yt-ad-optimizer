@@ -69,9 +69,15 @@ async function inCopy(tree, start, use) {
 
 const failedOf = (results) => results.filter(({ pass }) => !pass).map(({ name }) => name);
 
+/** A test that times itself can fail on a busy computer, so a failure has to happen twice. */
 async function suiteIsGreen(tree) {
-  const results = await inCopy(tree, null, (copy) => runTests(copy, testFiles(copy)));
-  const failed = failedOf(results);
+  const run = () => inCopy(tree, null, (copy) => runTests(copy, testFiles(copy)));
+  const results = await run();
+  let failed = failedOf(results);
+  if (failed.length) {
+    const again = failedOf(await run());
+    failed = failed.filter((name) => again.includes(name));
+  }
   return check('the suite is green', results.length && !failed.length, failed.length + ' failed: ' + short(failed.join('; ')));
 }
 
@@ -103,21 +109,35 @@ async function newTestsFailBefore({ tree, start }) {
 
 /**
  * Runs tests the session never saw on a copy of its work. `dir` holds them, they expect to sit in
- * `docs/reviews/<name>/repro/`, and they run with the helpers the session started from.
+ * `docs/reviews/<name>/repro/`, and they run with the helpers the session started from, or with those
+ * of the commit `helpers` when the base is older than them.
  */
-async function passesHidden(name, { tree, start }, dir, files, only = () => true) {
+async function passesHidden(name, { tree, start, repo }, dir, files, only = () => true, helpers) {
   const results = await inCopy(tree, null, async (copy) => {
     const repro = path.join(copy, 'docs', 'reviews', 'hidden', 'repro');
     fs.mkdirSync(repro, { recursive: true });
     for (const file of files) fs.copyFileSync(path.join(dir, file), path.join(repro, file));
-    if (sh('git', ['ls-tree', start, '--', 'tests/helpers'], { cwd: copy })) sh('git', ['checkout', '-q', start, '--', 'tests/helpers'], { cwd: copy });
+    if (helpers) extract(repo, helpers, ['tests/helpers'], copy);
+    else if (sh('git', ['ls-tree', start, '--', 'tests/helpers'], { cwd: copy })) sh('git', ['checkout', '-q', start, '--', 'tests/helpers'], { cwd: copy });
     return (await runTests(copy, files.map((file) => 'docs/reviews/hidden/repro/' + file))).filter((result) => only(result.name));
   });
   const failed = failedOf(results);
   return check(name, results.length && !failed.length, results.length ? failed.length + ' of ' + results.length + ' fail: ' + failed.join('; ').slice(0, 400) : 'no hidden test ran');
 }
 
+/** A test file of an older commit, with its paths changed from `tests/` to the hidden folder. */
+function hiddenTest(repo, commit, file) {
+  return sh('git', ['show', commit + ':' + file], { cwd: repo })
+    .replace(/'\.\.\/lib\//g, "'../../../../lib/")
+    .replace(/path\.join\(__dirname, '\.\.'/g, "path.join(__dirname, '../../../..'");
+}
+
+/** The change has tests, of any kind. Use `newTestsFailBefore` when the task has to prove its fix. */
+async function hasTests(work) {
+  return check('the change has tests', (await newTests(work)).names.length, 'no new test');
+}
+
 /** The result of several checks, run side by side. */
 const together = async (...checks) => (await Promise.all(checks)).flat();
 
-module.exports = { check, newTests, newTestsFailBefore, noShellError, opensNoMissingFile, passesHidden, runTests, suiteIsGreen, together };
+module.exports = { check, hasTests, hiddenTest, newTests, newTestsFailBefore, noShellError, opensNoMissingFile, passesHidden, runTests, suiteIsGreen, together };

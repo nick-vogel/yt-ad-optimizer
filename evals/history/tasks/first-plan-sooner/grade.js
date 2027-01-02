@@ -1,0 +1,45 @@
+'use strict';
+
+// Issue #56, PR #58. The first version counted 36 tries of 100 ms as the 3.5 seconds the issue allows. A
+// hidden tab runs a timer once a second, so there it kept asking for 35 seconds and the bar showed
+// "envelope timed out". The hidden tests are the reviewer's repro, which fails on that first version and
+// passes on the one that merged, and two tests of the merged version that say whether the work was done.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { hasTests, hiddenTest, passesHidden, suiteIsGreen, together } = require('../../lib/checks.js');
+
+const MERGED = '34a5b50';
+const REPRO = path.join(__dirname, '../../../../docs/reviews/yt-ad-optimizer-56/repro/break-1-envelope-retry-exceeds-deadline-when-throttled.test.js');
+
+// The tests name exact times and only know Date.now(). Another correct version can be some milliseconds
+// off, or read performance.now().
+const fair = {
+  'slow.test.js': () => fs.readFileSync(REPRO, 'utf8').replace(/Date: VirtualDate,/g, '$& performance: { now: () => nowMs },'),
+  'bridge.test.js': (repo) => hiddenTest(repo, MERGED, 'tests/audio-analysis.test.js')
+    .replace('Date: { now: () => clock(waitedMs) },', '$& performance: { now: () => waitedMs },')
+    .replace('assert.equal(waitedMs, answeredAtMs,', 'assert.ok(waitedMs <= answeredAtMs,')
+    .replace('assert.equal(waitedMs, 3500)', 'assert.ok(Math.abs(waitedMs - 3500) <= 100)'),
+  'content.test.js': (repo) => hiddenTest(repo, MERGED, 'tests/queue-launcher.test.js')
+    .replace('assert.equal(await page.msUntilPlanAfterMutation(), 451)', 'assert.ok(await page.msUntilPlanAfterMutation() <= 500)')
+    .replace('assert.equal(await page.msUntilPlanAfterMutation(), 450 + 180)', 'assert.ok(Math.abs(await page.msUntilPlanAfterMutation() - 630) <= 20)'),
+};
+
+async function grade(work) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrm-hidden-'));
+  try {
+    for (const [file, text] of Object.entries(fair)) fs.writeFileSync(path.join(dir, file), text(work.repo));
+    return await together(
+      passesHidden('slow timers do not stretch the 3.5 seconds', work, dir, ['slow.test.js']),
+      passesHidden('the bridge looks every 100 ms for 3.5 seconds', work, dir, ['bridge.test.js'], (name) => name.startsWith('answers within 100 ms')),
+      passesHidden('only a new editor skips the 180 ms', work, dir, ['content.test.js'], (name) => name.startsWith('starts as soon as the page settles')),
+      suiteIsGreen(work.tree),
+      hasTests(work),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+module.exports = { base: '1d14305', grade, limits: { turns: 200, minutes: 60 } };

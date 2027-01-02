@@ -14,19 +14,33 @@ const REPROS = path.join(__dirname, '../../../../docs/reviews/yt-ad-optimizer-50
 const WIDTH = ['break-2-panel-width-spurious-redraw.test.js', 'r3-break-1-measure-panel-latches-needs-draw.test.js'];
 // The merged code redraws once here: a later change made a typed Pacing value count as a new setting.
 const MOVED_ON = 'keeps the Add button when valid Pacing (ms) in Customize commits on blur to Add';
-// It wants the new width drawn at once. The issue does not, so here a page change may come first, as on
-// the base.
 const WAVEFORM = 'redraws the open inspector waveform immediately when ResizeObserver sees a panel width change';
 const KEEPS = /^(?:does not|keeps)/;
+
+// The repros were written against one version, so they ask for more than the issue does.
+function fair(text) {
+  return text
+    // A browser reports a resize before the next click or message, and some repros skip the report.
+    .replace(/^( *)page\.resize\(.*\);\n(?! *page\.(?:fireResize|resize)\()/gm, '$&$1page.fireResize();\n')
+    // Painting the same canvas again is as good as a new canvas.
+    .replace(/^( *)const canvasBefore = .*;$/gm, '$&\n$1let painted = false;\n$1canvasBefore.getContext = function () { painted = true; return Object.getPrototypeOf(this).getContext.call(this); };')
+    .replace("querySelector('canvas') !== canvasBefore", "querySelector('canvas') !== canvasBefore || painted");
+}
+
+// The issue does not ask for the new width at once, so here a page change may come first, as on the base.
+const afterPageChange = (text) => text.replace(/^( *)page\.fireResize\(\);$/gm, '$&\n$1await page.pageChange();');
 
 async function grade(work) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrm-hidden-'));
   try {
-    const text = fs.readFileSync(path.join(REPROS, WIDTH[1]), 'utf8');
-    fs.writeFileSync(path.join(dir, 'width.test.js'), text.replace(/^( *)page\.fireResize\(\);$/gm, '$&\n$1await page.pageChange();'));
+    for (const file of WIDTH) {
+      const text = fair(fs.readFileSync(path.join(REPROS, file), 'utf8'));
+      fs.writeFileSync(path.join(dir, file), text);
+      fs.writeFileSync(path.join(dir, 'late-' + file), afterPageChange(text));
+    }
     return await together(
-      passesHidden('a new panel width does not replace the buttons', work, REPROS, WIDTH, (name) => KEEPS.test(name)),
-      passesHidden('the waveform still follows the panel width', work, dir, ['width.test.js'], (name) => name === WAVEFORM),
+      passesHidden('a new panel width does not replace the buttons', work, dir, WIDTH, (name) => KEEPS.test(name)),
+      passesHidden('the waveform still follows the panel width', work, dir, ['late-' + WIDTH[1]], (name) => name === WAVEFORM),
       passesHidden('leaving a number box does not replace the rest', work, REPROS, ['r3-break-2-blur-change-replaces-other-region.test.js'], (name) => name !== MOVED_ON),
       suiteIsGreen(work.tree),
     );

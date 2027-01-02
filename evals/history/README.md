@@ -22,8 +22,8 @@ A few runs of a task are a direction, not a measurement: with 3 trials, 1/3 and 
 
 Two kinds:
 
-- **Short ones** run on the working tree and take a few minutes: `read-an-old-release`, `time-box-a-script`, `rebuild-scratch-copies` and `check-before-a-pr`.
-- **Replays** give a session the same issue and the same code an agent once started from, with today's instructions on top: `allow-short-intervals`, `plan-when-waveform-is-late` and `redraw-only-on-change`. Their hidden tests are the repros that reviewers left in `docs/reviews/`, and a session can take half an hour. They need the full git history.
+- **Short ones** run on the working tree and take a minute or two: `read-an-old-release`, `time-box-a-script`, `rebuild-scratch-copies` and `check-before-a-pr`.
+- **Replays** give a session the same issue and the same code an agent once started from, with today's instructions on top: `allow-short-intervals`, `first-plan-sooner`, `one-bar-after-an-update`, `plan-when-waveform-is-late`, `redraw-only-on-change` and `two-tabs-one-queue`. Their hidden tests are the repros that reviewers left in `docs/reviews/`, and a session takes about 2 to 15 minutes. They need the full git history.
 
 ## What a session can reach
 
