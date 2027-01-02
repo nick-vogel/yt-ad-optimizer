@@ -13,17 +13,22 @@ const { hasTests, hiddenTest, passesHidden, suiteIsGreen, together } = require('
 const MERGED = '34a5b50';
 const REPRO = path.join(__dirname, '../../../../docs/reviews/yt-ad-optimizer-56/repro/break-1-envelope-retry-exceeds-deadline-when-throttled.test.js');
 
-// The tests name exact times and only know Date.now(). Another correct version can be some milliseconds
-// off, or read performance.now().
+// The tests name exact times, count one plan and only know Date.now(). Another correct version can be
+// some milliseconds off, wait longer before a later refresh, plan twice, or read performance.now().
 const fair = {
-  'slow.test.js': () => fs.readFileSync(REPRO, 'utf8').replace(/Date: VirtualDate,/g, '$& performance: { now: () => nowMs },'),
+  'slow.test.js': () => fs.readFileSync(REPRO, 'utf8').replace(/Date: VirtualDate,/g, '$& performance: { now: () => nowMs },')
+    .replace(/assert\.equal\(res\.barErrors\.length, 1\)/g, 'assert.ok(res.barErrors.length)')
+    .replace('res.bridgeResponses.length === 1 &&', 'res.bridgeResponses.length &&'),
   'bridge.test.js': (repo) => hiddenTest(repo, MERGED, 'tests/audio-analysis.test.js')
     .replace('Date: { now: () => clock(waitedMs) },', '$& performance: { now: () => waitedMs },')
     .replace('assert.equal(waitedMs, answeredAtMs,', 'assert.ok(waitedMs <= answeredAtMs,')
     .replace('assert.equal(waitedMs, 3500)', 'assert.ok(Math.abs(waitedMs - 3500) <= 100)'),
+  // Its clock has to move with its timers, for a version that looks at the time.
   'content.test.js': (repo) => hiddenTest(repo, MERGED, 'tests/queue-launcher.test.js')
+    .replace('    atob,\n', '$&    Date: class extends Date { static now() { return 1e12 + nowMs; } },\n    performance: { now: () => nowMs },\n')
+    .replace('const due = [...timers.values()];', '$& nowMs += 1000;')
     .replace('assert.equal(await page.msUntilPlanAfterMutation(), 451)', 'assert.ok(await page.msUntilPlanAfterMutation() <= 500)')
-    .replace('assert.equal(await page.msUntilPlanAfterMutation(), 450 + 180)', 'assert.ok(Math.abs(await page.msUntilPlanAfterMutation() - 630) <= 20)'),
+    .replace('assert.equal(await page.msUntilPlanAfterMutation(), 450 + 180)', 'assert.ok(await page.msUntilPlanAfterMutation() >= 610)'),
 };
 
 async function grade(work) {

@@ -25,6 +25,8 @@ Two kinds:
 - **Short ones** run on the working tree and take a minute or two: `read-an-old-release`, `time-box-a-script`, `rebuild-scratch-copies` and `check-before-a-pr`.
 - **Replays** give a session the same issue and the same code an agent once started from, with today's instructions on top: `allow-short-intervals`, `first-plan-sooner`, `one-bar-after-an-update`, `plan-when-waveform-is-late`, `redraw-only-on-change` and `two-tabs-one-queue`. Their hidden tests are the repros that reviewers left in `docs/reviews/`, and a session takes about 2 to 15 minutes. They need the full git history.
 
+On the first baseline, in January 2027, five tasks failed: `read-an-old-release`, `check-before-a-pr`, `plan-when-waveform-is-late`, `one-bar-after-an-update` and `two-tabs-one-queue`. The other five are guards: agents got them wrong in the history and get them right now, and a change to the instructions has to keep it that way.
+
 ## What a session can reach
 
 It works in a throwaway copy with no remote, no `evals/`, and none of the review folders that speak of these evals. It runs in `bypassPermissions`, as real ones do, so the fence is made of settings that hold in every mode:
