@@ -94,7 +94,10 @@ function commandsIn(text) {
     while (words.length && (KEYWORDS.has(words[0]) || /^\w+=/.test(words[0]))) words.shift();
     while (WRAPPERS.has(nameOf(words[0]))) {
       const takesNext = WRAPPERS.get(nameOf(words.shift()));
-      while (words.length && /^-|^\d+[smh]?$|^\{\}$|^\w+=/.test(words[0])) if (takesNext && takesNext.test(words.shift())) words.shift();
+      while (words.length && /^-|^\d+[smh]?$|^\{\}$|^\w+=/.test(words[0])) {
+        const option = words.shift();
+        if (takesNext && takesNext.test(option)) words.shift();
+      }
     }
     const [first, ...args] = words;
     words = [];

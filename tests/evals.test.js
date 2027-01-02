@@ -352,9 +352,10 @@ describe('The commands of a shell text', () => {
     for (const text of ['A=1 timeout 60 /usr/bin/node --test', 'for f in a b; do node --test; done', 'if ! node --test; then exit 1; fi', 'bash -lc "cd x && node --test"', '(cd x && node --test)', 'out=$(node --test)', 'echo "$(node --test)"', 'find . -name "*.js" -exec node --test {} \\;', 'cat x\nnode \\\n  --test']) {
       assert.ok(commandsIn(text).some(({ name, args }) => name === 'node' && args[0] === '--test'), text);
     }
-    for (const wrapper of ['xargs -I FILE', 'xargs -0 -I f', 'xargs -0I f', 'xargs -I{}', 'xargs -IFILE', 'xargs -0Ijs', 'xargs -Ifn', 'xargs -0 -n 1 -P 4', 'xargs -r', 'timeout -s KILL 30', 'timeout -v 30', 'timeout -k 5 --signal TERM 60', 'env -u NODE_OPTIONS', 'env -i A=1', 'env -uTMP', 'env -iu NODE_OPTIONS', 'time -ofoo', 'env --', 'nice -n 5', 'caffeinate -i', 'time -p', 'nohup nice']) {
+    for (const wrapper of ['xargs -I FILE', 'xargs -0 -I f', 'xargs -0I f', 'xargs -I{}', 'xargs -IFILE', 'xargs -0Ijs', 'xargs -Ifn', 'xargs -0 -n 1 -P 4', 'xargs -r', 'timeout -s KILL 30', 'timeout -v 30', 'timeout -k 5 --signal TERM 60', 'env -u NODE_OPTIONS', 'env -i A=1', 'env -uTMP', 'env -iu NODE_OPTIONS', 'time -ofoo', 'env --', 'nice -n 5', 'caffeinate -i', 'time -p', 'nohup nice', 'command -p', 'command --', 'nohup --', 'nohup A=1']) {
       assert.deepEqual(names(wrapper + ' node --check a.js'), ['node --check a.js'], wrapper);
     }
+    assert.deepEqual(names('command -v node && command -v git'), ['node', 'git']);
     assert.deepEqual(names('env -u FOO; xargs -I; grep -I node --test'), ['grep -I node --test']);
     assert.deepEqual(names('node --test > "$T/a.log" 2>&1; tail "$T/a.log"'), ['node --test > $T/a.log 2>&1', 'tail $T/a.log']);
     assert.deepEqual(names("node - <<'EOF' && ls\nvm.compileFunction(x)\nEOF\npwd"), ['node - vm.compileFunction(x)', 'ls', 'pwd']);
